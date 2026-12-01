@@ -9,8 +9,7 @@ paths:
 
 ## Moteurs et prompt
 - `[portraits] moteur` : `aucun` (défaut, `Aucun`), `local` (`Local` : Stable Diffusion via diffusers, option
-  `portraits` hors de `tout`, chargé à la première génération, verrou, fp16 sur une carte détectée par PyTorch
-  (CUDA ou ROCm exposé via `torch.cuda`) / fp32 au processeur ; voir
+  `portraits` hors de `tout`, chargé à la première génération, verrou, fp16 sur CUDA / fp32 au processeur ; voir
   « Moteur local » ci-dessous) ou `en_ligne` (`EnLigne` :
   Pollinations, une adresse GET, image vérifiée par ses premiers octets, `type_image`). `PortraitIndisponible` :
   message pour l'utilisateur. Ollama ne génère pas d'images (Windows/Linux) : ne pas le proposer.

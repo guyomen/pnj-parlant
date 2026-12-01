@@ -27,8 +27,8 @@ paths:
   versionnés (installation reproductible, lancer.bat fait `uv sync`). Toutes les dépendances sont bornées par
   version majeure (le chemin `pip install -e` ignore uv.lock) ; `cryptography` (et non pyopenssl) fournit le
   certificat HTTPS de werkzeug ; `anthropic<3` : le SDK 2.x repose sur `httpx2` (moteurs.py importe `httpx2`,
-  repli sur `httpx`). Sous Windows, PyPI ne donne que PyTorch pour processeur : roues CUDA (NVIDIA) et ROCm
-  (AMD, procédure testée sur RX 6600 XT) documentées dans le README, pas de `[tool.uv.sources]`.
+  repli sur `httpx`). Sous Windows, PyPI ne donne que PyTorch pour processeur : roue CUDA documentée dans le
+  README, pas de `[tool.uv.sources]`.
 - Licence : GPL-3.0-or-later (`LICENSE`, champ `license` du pyproject, requiert setuptools>=77) ; polices sous OFL
   (`static/fonts/OFL.txt`, inclus dans le paquet). `tests/test_paquet.py` vérifie licences, bornes et certificat.
 - `dependances.py` : lancé par lancer.bat comme simple fichier (bibliothèque standard seule), signale les paquets

@@ -272,9 +272,9 @@ def decodage_par_tuiles(pipe):
 
 class Local:
     """Stable Diffusion sur ce PC (diffusers) : SD-Turbo (512 px, 1 à 4 étapes) ou un modèle SDXL (1024 px, ~28
-    étapes), sur une carte détectée par PyTorch (CUDA ou ROCm via son API CUDA), sinon sur le processeur. Chargé à la
-    première génération, rendu après `liberer_apres` minutes sans portrait. Le modèle de langage local est déchargé
-    avant chaque image (Contexte.liberer_pour_portrait) : dialogue et portraits ne servent pas en même temps."""
+    étapes), sur la carte NVIDIA si elle est disponible, sinon sur le processeur. Chargé à la première génération,
+    rendu après `liberer_apres` minutes sans portrait. Le modèle de langage local est déchargé avant chaque image
+    (Contexte.liberer_pour_portrait) : dialogue et portraits ne servent pas en même temps."""
     nom = "local"
     qualites = QUALITES
 
@@ -402,7 +402,7 @@ class Local:
                     image = pipe(**self.arguments(prompt, graine)).images[0]
                     if qualite == "super":
                         image = self._affiner(pipe, image, prompt, graine)
-                except RuntimeError as e:  # mémoire vidéo insuffisante, en général avec un modèle de langage
+                except RuntimeError as e:  # mémoire vidéo insuffisante (CUDA), en général avec un modèle de langage
                     log.warning("Portrait local : %s", e)
                     self._vider_cache()
                     raise PortraitIndisponible("Portrait impossible : mémoire de la carte graphique insuffisante ? "
