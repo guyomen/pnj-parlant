@@ -123,3 +123,13 @@ test("apparence : thème à enregistrer (palettes du mode seulement) et alertes 
   assert.ok(alertes.length > 0);
   assert.match(alertes[0], /^Palette claire : .* peu lisible \(contraste \d+,\d, [\d,]+ conseillé\)\.$/);
 });
+
+test("demandePortrait : qualité « super » en paramètre, message d'attente adapté", () => {
+  const normale = fiche.demandePortrait("/api/bank/brom-0001/portrait");
+  assert.equal(normale.adresse, "/api/bank/brom-0001/portrait");
+  assert.match(normale.message, /se peint/);
+  const fine = fiche.demandePortrait("/api/aventuriers/lia-0001/portrait", "super");
+  assert.equal(fine.adresse, "/api/aventuriers/lia-0001/portrait?qualite=super");
+  assert.match(fine.message, /super.*deux passes/);
+  assert.equal(fiche.demandePortrait("/x", "autre").adresse, "/x");  // qualité inconnue : normale
+});

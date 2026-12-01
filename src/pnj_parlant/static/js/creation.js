@@ -7,8 +7,8 @@ import { api as appel, mdpMJ, verifierAcces } from "./api.js";
 import { initBoutonMJ, modeMJ, poserModeMJ } from "./mj.js";
 import { COULEURS, THEME_DEFAUT, appliquerTheme, confirmationImport, exporter, identifiant,
          importerFichiers, poserThemesPerso, resumeImport, tousLesThemes } from "./univers.js";
-import { CHAMPS_FICHE, corpsScenario, ficheDuFormulaire, initiale, secretMasque, titreFiche, valeursFormulaire,
-         voixDuGenre } from "./fiche.js";
+import { CHAMPS_FICHE, corpsScenario, demandePortrait, ficheDuFormulaire, initiale, secretMasque, titreFiche,
+         valeursFormulaire, voixDuGenre } from "./fiche.js";
 import { alertesPalettes, confirmationSuppression, editionDeTheme, libelleSuppression, mention, messageSuppression,
          palettesDuMode, portraitsPerso as persoDe, themeEdite as themeDuFormulaire } from "./apparence.js";
 import { apercuBonus, formaterBonus, portraitAventurier, resumeAventurier } from "./aventurier.js";
@@ -117,6 +117,7 @@ const confirmDiscard = () => !dirty || confirm("Les modifications de la fiche en
 // Seulement pour un PNJ enregistré : l'image est rangée à côté de sa fiche. La génération part de la fiche
 // telle qu'elle est à l'écran (apparence modifiée comprise).
 let portraitsActifs = false;        // un moteur de portraits est configuré sur le serveur
+let portraitsSuper = false;         // il propose la qualité « super » (moteur local)
 let peinture = false;               // génération en cours
 
 function majPortrait() {
@@ -130,24 +131,29 @@ function majPortrait() {
   $("portraitBtn").hidden = !portraitsActifs;
   $("portraitBtn").textContent = present ? "Refaire" : "Générer le portrait";
   $("portraitBtn").disabled = !current.id || peinture;
+  $("portraitSuper").hidden = !portraitsSuper;
+  $("portraitSuper").disabled = !current.id || peinture;
   $("portraitSuppr").hidden = !present || peinture;
   if (!current.id && portraitsActifs) $("portraitStatus").textContent = "Enregistrez le PNJ pour lui faire un portrait.";
 }
 
-$("portraitBtn").onclick = async () => {
+async function peindrePortrait(qualite) {
   const id = current.id;
+  const demande = demandePortrait(`/api/bank/${encodeURIComponent(id)}/portrait`, qualite);
   peinture = true;
   majPortrait();
-  $("portraitStatus").textContent = "Le portrait se peint… (en local, le tout premier télécharge le modèle : patience)";
+  $("portraitStatus").textContent = demande.message;
   try {
-    const r = await api(`/api/bank/${encodeURIComponent(id)}/portrait`, readForm());
+    const r = await api(demande.adresse, readForm());
     if (current.id === id) { current.portrait = r.portrait; $("portraitImg").title = r.prompt; }
     $("portraitStatus").textContent = "";
     await refreshBank();
   } catch (e) { $("portraitStatus").textContent = e.message; }
   peinture = false;
   majPortrait();
-};
+}
+$("portraitBtn").onclick = () => peindrePortrait("normale");
+$("portraitSuper").onclick = () => peindrePortrait("super");
 $("portraitSuppr").onclick = async () => {
   if (!confirm(`Retirer le portrait de ${current.nom} ?`)) return;
   try {
@@ -725,23 +731,28 @@ function majPortraitAv() {
   $("avPortraitBtn").hidden = !portraitsActifs;
   $("avPortraitBtn").textContent = present ? "Refaire" : "Générer le portrait";
   $("avPortraitBtn").disabled = !avCourant.id || avPeinture;
+  $("avPortraitSuper").hidden = !portraitsSuper;
+  $("avPortraitSuper").disabled = !avCourant.id || avPeinture;
   $("avPortraitSuppr").hidden = !present || avPeinture;
   if (!avCourant.id && portraitsActifs) $("avPortraitStatus").textContent = "Enregistrez l’aventurier pour lui faire un portrait.";
 }
-$("avPortraitBtn").onclick = async () => {
+async function peindrePortraitAv(qualite) {
   const id = avCourant.id;
+  const demande = demandePortrait(`/api/aventuriers/${encodeURIComponent(id)}/portrait`, qualite);
   avPeinture = true;
   majPortraitAv();
-  $("avPortraitStatus").textContent = "Le portrait se peint… (en local, le tout premier télécharge le modèle : patience)";
+  $("avPortraitStatus").textContent = demande.message;
   try {
-    const r = await api(`/api/aventuriers/${encodeURIComponent(id)}/portrait`, lireAv());
+    const r = await api(demande.adresse, lireAv());
     if (avCourant.id === id) { avCourant.portrait = r.portrait; $("avPortraitImg").title = r.prompt; }
     $("avPortraitStatus").textContent = "";
     await chargerAventuriers();
   } catch (e) { $("avPortraitStatus").textContent = e.message; }
   avPeinture = false;
   majPortraitAv();
-};
+}
+$("avPortraitBtn").onclick = () => peindrePortraitAv("normale");
+$("avPortraitSuper").onclick = () => peindrePortraitAv("super");
 $("avPortraitSuppr").onclick = async () => {
   if (!confirm(`Retirer le portrait de ${avCourant.nom} ?`)) return;
   try {
@@ -863,6 +874,7 @@ fillForm({});
 remplirAv({});
 api("/api/config").then(c => {
   portraitsActifs = !!c.portraits;
+  portraitsSuper = !!c.portraits_super;
   $("stylesCarte").hidden = !portraitsActifs;
   majPortrait();
   renderBank();

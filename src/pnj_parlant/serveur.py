@@ -129,9 +129,33 @@ class Contexte:
             if self.reconnaissance.disponible():
                 threading.Thread(target=self.reconnaissance.charger, daemon=True).start()
         if change("portraits.") and not self.injectes["portraits"]:
-            self.portraits = charger_portraits(self.cfg.section("portraits"))
+            ancien, self.portraits = self.portraits, charger_portraits(self.cfg.section("portraits"))
+            if hasattr(ancien, "decharger"):  # rend la mémoire de l'ancien modèle d'images
+                threading.Thread(target=ancien.decharger, daemon=True).start()
         self.parametres()
         return reglages.a_redemarrer(changements, avant)
+
+    def liberer_pour_portrait(self):
+        """Avant un portrait calculé sur la carte graphique : décharge le modèle de langage d'Ollama (la
+        préparation n'en a plus besoin une fois le prompt écrit). [portraits.local] liberer_ollama = false
+        l'évite (carte assez grande pour les deux)."""
+        utilise = getattr(self.portraits, "utilise_la_carte", None)
+        if not utilise or not utilise():
+            return []
+        if not self.cfg.section("portraits").get("local", {}).get("liberer_ollama", True):
+            return []
+        return self.moteurs.decharger_ollama()
+
+    def liberer_pour_dialogue(self):
+        """Avant une réplique d'un modèle local (Ollama, LM Studio) : rend la mémoire vidéo du modèle d'images s'il
+        est encore chargé (portraits faits juste avant la partie), sans attendre `liberer_apres`."""
+        portraits = self.portraits
+        if self.moteurs.choix.get("dialogue") == "claude" or not getattr(portraits, "charge", lambda: False)():
+            return False
+        if not portraits.utilise_la_carte():
+            return False
+        portraits.decharger()
+        return True
 
     def style_portrait(self):
         """Suite du prompt des portraits : le style choisi par le scénario, sinon celui de config.toml."""

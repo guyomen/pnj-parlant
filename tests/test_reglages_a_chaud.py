@@ -192,3 +192,18 @@ def test_diagnostic_refait_apres_un_changement(chaud):
     ctx._sante = (float("inf"), [])  # diagnostic en cache (problemes() interroge Ollama : lent)
     mettre(client, **{"dialogue.historique": 20})
     assert ctx._sante is None
+
+
+def test_ancien_moteur_de_portraits_decharge(chaud, monkeypatch):
+    client, ctx, *_ = chaud
+
+    class Portraits:
+        def __init__(self, cfg):
+            self.decharge = threading.Event()
+
+        def decharger(self):
+            self.decharge.set()
+    monkeypatch.setattr(serveur, "charger_portraits", Portraits)
+    ctx.portraits = ancien = Portraits({})
+    assert mettre(client, **{"portraits.local.etapes": 3}).status_code == 200
+    assert ctx.portraits is not ancien and ancien.decharge.wait(2)  # sa mémoire vidéo est rendue

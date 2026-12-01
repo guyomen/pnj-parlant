@@ -8,8 +8,9 @@ paths:
 # Portraits des PNJ (portraits.py, facultatif)
 
 ## Moteurs et prompt
-- `[portraits] moteur` : `aucun` (défaut, `Aucun`), `local` (`Local` : SD-Turbo via diffusers, option `portraits` hors
-  de `tout`, chargé à la première génération, verrou, fp16 sur CUDA / fp32 au processeur) ou `en_ligne` (`EnLigne` :
+- `[portraits] moteur` : `aucun` (défaut, `Aucun`), `local` (`Local` : Stable Diffusion via diffusers, option
+  `portraits` hors de `tout`, chargé à la première génération, verrou, fp16 sur CUDA / fp32 au processeur ; voir
+  « Moteur local » ci-dessous) ou `en_ligne` (`EnLigne` :
   Pollinations, une adresse GET, image vérifiée par ses premiers octets, `type_image`). `PortraitIndisponible` :
   message pour l'utilisateur. Ollama ne génère pas d'images (Windows/Linux) : ne pas le proposer.
 - `prompt_portrait(moteurs, npc, style)` → « style, description » (style en tête : il pèse plus). Le moteur de
@@ -21,6 +22,42 @@ paths:
   prédéfini, puis `[portraits] style`), via `Contexte.style_portrait()`. Liste pour la page : `/api/styles`.
 - Pollinations gratuit : une image / 45 s par IP (HTTP 402 `FREE_LIMIT`, Retry-After) → `attente_demandee`, une
   attente puis un nouvel essai si ≤ `attente_max` (60 s), sinon message « réessayez dans N s ».
+
+## Moteur local (Local) et mémoire vidéo
+- Familles `FAMILLES` : `turbo` (2 étapes, guidance 0, 512 px, pas de négatif) et `sdxl` (28, 6, 1024 px, `NEGATIF`).
+  `famille_du_modele(modele, famille)` : `famille` si connue, sinon « turbo »/« lightning » dans le nom → turbo, sinon
+  sdxl. `reglages_generation(cfg)` (pur) : valeurs de la famille ← `etapes`/`taille` de `[portraits.local]` (Turbo
+  seulement : anciens config.toml) ← table `[portraits.local.<famille>]` ; bornées (taille multiple de 64), valeur
+  illisible → celles de la famille. `arguments()` : `negative_prompt` seulement si guidance > 1.
+- Chargement (`_charger`) : `.safetensors`/`.ckpt` → `from_single_file` (StableDiffusionXLPipeline si famille sdxl ou
+  « xl » dans le nom, sinon StableDiffusionPipeline) ; sinon `AutoPipelineForText2Image` en `variant="fp16"`, repli
+  sans variante (OSError/ValueError : dérivés SDXL sans fichiers fp16). `vae` (AutoencoderKL) : `VAE_SDXL`
+  (sdxl-vae-fp16-fix) par défaut pour SDXL (le VAE d'origine repasse en fp32 au décodage : manque de mémoire sur
+  10 Go, mesuré), `"aucun"` = celui du modèle. Tuiles : `decodage_par_tuiles(pipe)` via `pipe.vae.enable_tiling()`
+  (`enable_vae_tiling` absent de l'img2img de diffusers 0.43).
+- Qualité : `qualites` de chaque moteur (`QUALITES` = normale, super pour `Local` ; normale seule pour `Aucun` et
+  `EnLigne`), `generer(prompt, graine, qualite="normale")`. Super : seconde passe `_affiner` =
+  `AutoPipelineForImage2Image.from_pipe(pipe)` (mêmes poids), image agrandie `super_agrandir` (1,5, borné 1-2,
+  `LANCZOS`), `strength` = `super_force` (0,35, borné 0,1-0,8), Turbo : `ceil(2 / force)` étapes au moins
+  (`arguments_super`). Routes : `?qualite=` lu par `entrees.qualite_demandee(ctx)` AVANT le prompt (400 si le moteur
+  ne la propose pas) ; `/api/config` `portraits_super`. Page : boutons `#portraitSuper` et `#avPortraitSuper`,
+  `demandePortrait(chemin, qualite)` (fiche.js : adresse et message d'attente).
+  `delester` : `enable_model_cpu_offload` + `enable_vae_tiling`, générateur sur le processeur ; attention slicing
+  pour turbo ou délestage (SDXL sur 10 Go : attention entière, plus rapide).
+- Pipeline rendu après `liberer_apres` minutes sans portrait (défaut `LIBERER_APRES` = 10, 0 = jamais) : minuteur
+  (`threading.Timer`, injectable : `Local(cfg, minuteur=)`) armé après chaque génération, annulé à la suivante ;
+  `decharger()` (sous le verrou : `_pipe = None`, `gc.collect`, `torch.cuda.empty_cache`). `Contexte.appliquer_reglages`
+  décharge l'ancien moteur (thread) quand un réglage `portraits.*` change.
+- `Contexte.liberer_pour_portrait()`, appelé par les deux routes POST portrait APRÈS `prompt_portrait` (le modèle de
+  langage écrit d'abord la description) : si `portraits.utilise_la_carte()` et `[portraits.local] liberer_ollama`
+  (vrai par défaut) → `Moteurs.decharger_ollama()` : `/api/ps` puis `/api/generate {model, keep_alive: 0}` pour chaque
+  modèle chargé, seulement si un moteur de langage est `local` ; erreurs → journal, jamais d'exception. LM Studio
+  n'est pas déchargé.
+- Inverse : `Contexte.liberer_pour_dialogue()`, appelé par `/api/npc/talk` avant `replique` : si le dialogue n'est pas
+  Claude et que le moteur de portraits a `charge()` et `utilise_la_carte()` → `decharger()` (pas pour
+  /api/npc/generate ni pour le prompt d'un portrait : ils déchargeraient SDXL à chaque image).
+- Tests : `test_moteurs_voix.py` (faux torch/diffusers : variante absente, fichier unique, délestage, minuteur),
+  `test_portraits.py` (familles, ordre prompt → déchargement → image), `test_moteurs_local.py` (`decharger_ollama`).
 
 ## Stockage (banque.py)
 - `pnj/<id>.png|jpg|webp` à côté de la fiche (`Banque.portrait`, `enregistrer_portrait`, `supprimer_portrait`) ;

@@ -98,14 +98,18 @@ class FauxPortraits:
 
     def __init__(self):
         self.prompts = []
+        self.qualites_demandees = []
         self.erreur = None
         self.actif = True
 
     def disponible(self):
         return self.actif
 
-    def generer(self, prompt, graine):
+    qualites = ("normale", "super")
+
+    def generer(self, prompt, graine, qualite="normale"):
         self.prompts.append(prompt)
+        self.qualites_demandees.append(qualite)
         if self.erreur:
             raise self.erreur
         return PNG, "png"

@@ -274,13 +274,21 @@ class TestEdge:
 
 # --- portraits.Local -----------------------------------------------------------------------------
 class FausseImage:
+    def __init__(self, taille=None):
+        self.taille = taille
+
     def save(self, tampon, format):
-        tampon.write(b"\x89PNG-" + format.encode())
+        tampon.write(b"\x89PNG-" + format.encode() + (f"-{self.taille[0]}".encode() if self.taille else b""))
+
+    def resize(self, taille, filtre):
+        assert filtre == portraits.LANCZOS
+        return FausseImage(taille)
 
 
 class FauxPipe:
     def __init__(self):
         self.appels, self.appareil, self.options = [], None, []
+        self.vae = SimpleNamespace(enable_tiling=lambda: self.options.append("tuiles"))
 
     def to(self, appareil):
         self.appareil = appareil
@@ -289,30 +297,48 @@ class FauxPipe:
     def enable_attention_slicing(self):
         self.options.append("slicing")
 
+    def enable_model_cpu_offload(self):
+        self.options.append("delestage")
+
+
     def set_progress_bar_config(self, disable):
         self.options.append(f"barre-{disable}")
 
     def __call__(self, **kwargs):
         self.appels.append(kwargs)
-        return SimpleNamespace(images=[FausseImage()])
+        return SimpleNamespace(images=[kwargs.get("image") or FausseImage()])  # img2img : rend l'image reçue
 
 
 @pytest.fixture
 def sd(monkeypatch):
     """Faux torch et diffusers ; `sd.pipe` est le pipeline chargé, `sd.cuda` choisit l'appareil automatique."""
-    etat = SimpleNamespace(pipe=FauxPipe(), cuda=False, chargements=[], erreur=None, graines=[])
+    etat = SimpleNamespace(pipe=FauxPipe(), cuda=False, chargements=[], erreur=None, graines=[], sans_fp16=False,
+                           vides=[], affinage={"pipe": FauxPipe()})
 
-    def from_pretrained(modele, torch_dtype, variant):
+    def from_pretrained(modele, torch_dtype, variant=None, **options):
         if etat.erreur:
             raise etat.erreur
-        etat.chargements.append((modele, torch_dtype, variant))
+        if variant and etat.sans_fp16:  # dépôt sans fichiers fp16 (diffusers lève OSError ou ValueError)
+            raise ValueError("variant fp16 absente")
+        etat.chargements.append((modele, torch_dtype, variant, *options))
         return etat.pipe
+
+    def from_single_file(classe):
+        def charger(chemin, torch_dtype, **options):
+            etat.chargements.append((classe, chemin, torch_dtype, *options))
+            return etat.pipe
+        return SimpleNamespace(from_single_file=charger)
     torch = SimpleNamespace(
-        float16="f16", float32="f32", cuda=SimpleNamespace(is_available=lambda: etat.cuda),
+        float16="f16", float32="f32",
+        cuda=SimpleNamespace(is_available=lambda: etat.cuda, empty_cache=lambda: etat.vides.append(1)),
         Generator=lambda device: SimpleNamespace(manual_seed=lambda g: etat.graines.append((device, g)) or "gen"))
     monkeypatch.setitem(sys.modules, "torch", torch)
     monkeypatch.setitem(sys.modules, "diffusers", SimpleNamespace(
-        AutoPipelineForText2Image=SimpleNamespace(from_pretrained=from_pretrained)))
+        AutoPipelineForText2Image=SimpleNamespace(from_pretrained=from_pretrained),
+        AutoPipelineForImage2Image=SimpleNamespace(from_pipe=lambda pipe: etat.affinage.__setitem__("de", pipe)
+                                                   or etat.affinage["pipe"]),
+        StableDiffusionPipeline=from_single_file("sd"), StableDiffusionXLPipeline=from_single_file("sdxl"),
+        AutoencoderKL=SimpleNamespace(from_pretrained=lambda nom, torch_dtype: f"vae:{nom}")))
     monkeypatch.setattr(portraits.importlib.util, "find_spec", lambda nom: object())
     return etat
 
@@ -355,3 +381,99 @@ class TestPortraitLocal:
         assert not local.disponible()
         with pytest.raises(PortraitIndisponible, match="option portraits"):
             local.generer("x", 1)
+
+    def test_sdxl_guidance_negatif_et_taille(self, sd):
+        sd.cuda = True
+        local = portraits.Local({"modele": "RunDiffusion/Juggernaut-XL-v9", "sdxl": {"etapes": 30}})
+        local.generer("un nain", 7)
+        appel = sd.pipe.appels[0]
+        assert (appel["num_inference_steps"], appel["guidance_scale"], appel["width"]) == (30, 6.0, 1024)
+        assert appel["negative_prompt"] == portraits.NEGATIF
+        assert "slicing" not in sd.pipe.options  # SDXL sur une carte de 10 Go : attention entière, plus rapide
+
+    def test_variante_fp16_absente(self, sd):
+        sd.sans_fp16 = True  # Juggernaut XL, RealVisXL… ne publient pas de fichiers fp16 séparés
+        portraits.Local({"modele": "SG161222/RealVisXL_V5.0"}).generer("x", 1)
+        assert sd.chargements == [("SG161222/RealVisXL_V5.0", "f32", None, "vae")]  # décodeur corrigé (VAE_SDXL)
+
+    def test_fichier_unique_et_vae(self, sd):
+        portraits.Local({"modele": "/modeles/juggernautXL.safetensors", "vae": "madebyollin/sdxl-vae-fp16-fix"}
+                        ).generer("x", 1)
+        assert sd.chargements == [("sdxl", "/modeles/juggernautXL.safetensors", "f32", "vae")]
+        portraits.Local({"modele": "C:/sd/dreamshaper.safetensors", "famille": "turbo"}).generer("x", 1)
+        assert sd.chargements[-1][0] == "sd"
+
+    def test_delestage_petite_carte(self, sd):
+        sd.cuda = True
+        portraits.Local({"modele": "stabilityai/stable-diffusion-xl-base-1.0", "delester": True}).generer("x", 3)
+        assert sd.pipe.appareil is None  # pas de .to("cuda") : accelerate déplace les sous-modèles
+        assert {"delestage", "tuiles", "slicing"} <= set(sd.pipe.options)
+        assert sd.graines == [("cpu", 3)]  # générateur sur le processeur avec le délestage
+
+    def test_dechargement_apres_inactivite(self, sd):
+        minuteurs = []
+
+        class Minuteur:
+            def __init__(self, delai, action):
+                self.delai, self.action, self.annule = delai, action, False
+                minuteurs.append(self)
+
+            def start(self):
+                pass
+
+            def cancel(self):
+                self.annule = True
+        sd.cuda = True
+        local = portraits.Local({"liberer_apres": 5}, minuteur=Minuteur)
+        local.generer("a", 1)
+        assert local.charge() and minuteurs[0].delai == 300
+        local.generer("b", 2)  # une nouvelle image repousse l'échéance
+        assert minuteurs[0].annule and len(minuteurs) == 2 and len(sd.chargements) == 1
+        minuteurs[1].action()  # délai écoulé
+        assert not local.charge() and sd.vides == [1]
+        local.generer("c", 3)  # rechargé à la demande
+        assert len(sd.chargements) == 2
+        local.decharger()
+        local.decharger()  # déjà déchargé : rien
+        assert sd.vides == [1, 1]
+
+    def test_jamais_decharge_si_zero(self, sd):
+        local = portraits.Local({"liberer_apres": 0}, minuteur=lambda *a: pytest.fail("minuteur armé"))
+        local.generer("a", 1)
+        assert local.charge()
+
+    def test_carte_utilisee(self, sd):
+        assert not portraits.Local({"appareil": "cpu"}).utilise_la_carte()
+        assert portraits.Local({"appareil": "cuda"}).utilise_la_carte()
+        local = portraits.Local({})
+        assert local.utilise_la_carte()  # « auto » avec torch : supposé, avant le chargement
+        local.generer("x", 1)  # sd.cuda faux : chargé sur le processeur
+        assert not local.utilise_la_carte()
+
+    def test_qualite_super_deux_passes(self, sd):
+        sd.cuda = True
+        local = portraits.Local({"modele": "RunDiffusion/Juggernaut-XL-v9"})
+        assert local.generer("un nain", 5, "super") == (b"\x89PNG-PNG-1536", "png")
+        affinage = sd.affinage["pipe"]
+        assert sd.affinage["de"] is sd.pipe  # même pipeline : mêmes poids, pas de mémoire en plus
+        appel = affinage.appels[0]
+        assert appel["strength"] == portraits.FORCE and appel["image"].taille == (1536, 1536)
+        assert "width" not in appel and appel["num_inference_steps"] == 28 and "negative_prompt" in appel
+        assert {"tuiles", "barre-True"} <= set(affinage.options) and sd.graines == [("cuda", 5), ("cuda", 5)]
+        local.generer("un nain", 5)  # qualité normale : une seule passe
+        assert len(affinage.appels) == 1 and len(sd.pipe.appels) == 2
+
+    def test_qualite_super_turbo_et_reglages(self, sd):
+        local = portraits.Local({"super_agrandir": 1.5, "super_force": 0.5})
+        local.generer("x", 1, "super")
+        appel = sd.affinage["pipe"].appels[0]
+        assert appel["image"].taille == (768, 768) and appel["strength"] == 0.5
+        assert appel["num_inference_steps"] == 4  # 4 × 0,5 = 2 étapes réellement refaites
+        bornes = portraits.Local({"super_agrandir": 9, "super_force": "beaucoup"})
+        assert (bornes.agrandir, bornes.force) == (portraits.AGRANDIR, portraits.FORCE)
+        assert portraits.Local({"super_agrandir": 9}).agrandir == 2.0
+
+    def test_vae_corrige_par_defaut_pour_sdxl(self, sd):
+        assert portraits.Local({"modele": "RunDiffusion/Juggernaut-XL-v9"}).vae == portraits.VAE_SDXL
+        assert portraits.Local({"modele": "RunDiffusion/Juggernaut-XL-v9", "vae": "aucun"}).vae == ""
+        assert portraits.Local({}).vae == ""  # SD-Turbo garde le sien

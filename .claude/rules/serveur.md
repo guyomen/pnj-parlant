@@ -71,7 +71,8 @@ Serveur sans état : l'historique vit dans le navigateur.
 
 ## Routes du Blueprint options
 - `GET /api/config` : moteurs, moteur de voix (`tts`, null si aucune voix), `stt_local`, `modeles_locaux`,
-  `modele_local`, `intervention`, `pnj_max`, `contexte_max`, `portraits` (nom du moteur ou null), `modele_dialogue`
+  `modele_local`, `intervention`, `pnj_max`, `contexte_max`, `portraits` (nom du moteur ou null), `portraits_super`
+  (qualité « super » proposée), `modele_dialogue`
   (liste « Modèle de l'IA » de la vue Partie : null avec Claude, sinon
   `{moteur, cle: "local.modele"|"lmstudio.modele", valeur, modeles, modifiable}` ; modèles d'Ollama, ou
   `Moteurs.modeles_lmstudio()` = identifiants llm/vlm de LM Studio, liste gardée, vide s'il est injoignable ;

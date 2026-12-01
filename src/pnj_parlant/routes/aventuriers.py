@@ -16,7 +16,7 @@ from ..aventuriers import jets, normaliser, systemes_pour_la_page
 from ..banque import AVENTURIER
 from ..portraits import PortraitIndisponible, prompt_portrait
 from .acces import mj
-from .entrees import contexte, corps, erreur
+from .entrees import contexte, corps, erreur, qualite_demandee
 
 bp = Blueprint("aventuriers", __name__)
 
@@ -103,9 +103,11 @@ def aventurier_portrait_generer(av_id):
         av.update(normaliser({**av, **recu}))
     sujet = {"genre": av.get("genre"), "apparence": av["apparence"],
              "metier": av["classe"] or "aventurier"}  # le portrait d'un PNJ part de son métier
+    qualite = qualite_demandee(ctx)  # ?qualite=super : deux passes, plus long
     prompt = prompt_portrait(ctx.moteurs, sujet, ctx.style_portrait())
+    ctx.liberer_pour_portrait()
     try:
-        octets, ext = ctx.portraits.generer(prompt, secrets.randbelow(2**31))
+        octets, ext = ctx.portraits.generer(prompt, secrets.randbelow(2**31), qualite)
     except PortraitIndisponible as e:
         return erreur(str(e), 503)
     if not ctx.banque.enregistrer_portrait(av_id, octets, ext, AVENTURIER):

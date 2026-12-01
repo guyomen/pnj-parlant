@@ -69,6 +69,8 @@ def test_type_image():
 
 # --- Moteurs -----------------------------------------------------------------------------------
 def test_charger():
+    assert portraits.Local({}).qualites == ("normale", "super")  # seul le moteur local fait la qualité « super »
+    assert portraits.Aucun().qualites == EnLigne({}).qualites == ("normale",)
     assert isinstance(portraits.charger({}), portraits.Aucun)
     assert isinstance(portraits.charger({"moteur": "en_ligne"}), EnLigne)
     assert isinstance(portraits.charger({"moteur": "local"}), portraits.Local)
@@ -255,10 +257,134 @@ def test_portrait_d_un_pnj_supprime_pendant_la_generation(client, portraits, ctx
     npc_id = client.post("/api/bank", json=BROM).get_json()["id"]
     generer = portraits.generer
 
-    def generer_puis_supprimer(prompt, graine):
-        resultat = generer(prompt, graine)
+    def generer_puis_supprimer(prompt, graine, qualite="normale"):
+        resultat = generer(prompt, graine, qualite)
         client.delete(f"/api/bank/{npc_id}")  # le MJ supprime le PNJ pendant les 60 s de génération
         return resultat
     portraits.generer = generer_puis_supprimer
     assert client.post(f"/api/bank/{npc_id}/portrait").status_code == 404
     assert ctx.banque.portrait(npc_id) is None
+
+
+# --- Familles de modèles et libération de la mémoire vidéo ---------------------------------------
+def test_famille_du_modele():
+    assert portraits.famille_du_modele("stabilityai/sd-turbo") == "turbo"
+    assert portraits.famille_du_modele("stabilityai/sdxl-turbo") == "turbo"
+    assert portraits.famille_du_modele("ByteDance/SDXL-Lightning") == "turbo"
+    assert portraits.famille_du_modele("RunDiffusion/Juggernaut-XL-v9") == "sdxl"
+    assert portraits.famille_du_modele("stabilityai/sd-turbo", "sdxl") == "sdxl"  # famille imposée
+    assert portraits.famille_du_modele("x", "inconnue") == "sdxl"
+
+
+def test_reglages_generation():
+    assert portraits.reglages_generation({}) == {"famille": "turbo", "etapes": 2, "guidance": 0.0, "taille": 512,
+                                                 "negatif": ""}
+    # ancien config.toml : etapes et taille de [portraits.local] valent pour Turbo seulement
+    assert portraits.reglages_generation({"etapes": 4, "taille": 640})["etapes"] == 4
+    sdxl = portraits.reglages_generation({"modele": "stabilityai/stable-diffusion-xl-base-1.0", "etapes": 2})
+    assert (sdxl["famille"], sdxl["etapes"], sdxl["guidance"], sdxl["taille"]) == ("sdxl", 28, 6.0, 1024)
+    assert sdxl["negatif"] == portraits.NEGATIF
+    propre = portraits.reglages_generation({"famille": "sdxl", "sdxl": {"etapes": 35, "guidance": 5.5,
+                                                                         "taille": 1000, "negatif": "ugly"}})
+    assert (propre["etapes"], propre["guidance"], propre["taille"], propre["negatif"]) == (35, 5.5, 960, "ugly")
+    borne = portraits.reglages_generation({"famille": "sdxl", "sdxl": {"etapes": 0, "guidance": 99, "taille": 9000}})
+    assert (borne["etapes"], borne["guidance"], borne["taille"]) == (1, 30.0, 2048)
+    illisible = portraits.reglages_generation({"famille": "sdxl", "sdxl": {"etapes": "beaucoup"}})
+    assert illisible["etapes"] == 28
+
+
+class PortraitsSurLaCarte:
+    """Faux moteur local : calcule sur la carte graphique et note l'ordre des appels dans `journal`."""
+    nom = "local"
+
+    def __init__(self, journal):
+        self.journal = journal
+
+    def disponible(self):
+        return True
+
+    def utilise_la_carte(self):
+        return True
+
+    def generer(self, prompt, graine, qualite="normale"):
+        self.journal.append("image")
+        return PNG, "png"
+
+
+@pytest.mark.parametrize("liberer", [True, False])
+def test_ollama_decharge_avant_le_portrait(tmp_path, moteurs, tts, liberer):
+    from faux import FausseReconnaissance
+
+    from pnj_parlant.config import Config
+    from pnj_parlant.serveur import create_app
+    journal = []
+    fiche = moteurs.fiche
+    moteurs.fiche = lambda *a: journal.append("prompt") or fiche(*a)
+    moteurs.decharger_ollama = lambda: journal.append("ollama déchargé") or ["faux"]
+    cfg = Config({"portraits": {"local": {"liberer_ollama": liberer}}, "banque": {"dossier": "pnj"}}, tmp_path)
+    client = create_app(cfg, moteurs=moteurs, tts=tts, reconnaissance=FausseReconnaissance(),
+                        portraits=PortraitsSurLaCarte(journal)).test_client()
+    npc_id = client.post("/api/bank", json=BROM).get_json()["id"]
+    assert client.post(f"/api/bank/{npc_id}/portrait").status_code == 200
+    av_id = client.post("/api/aventuriers", json={"nom": "Lia", "apparence": "Elfe rousse."}).get_json()["id"]
+    assert client.post(f"/api/aventuriers/{av_id}/portrait").status_code == 200
+    attendu = ["prompt", "ollama déchargé", "image"] if liberer else ["prompt", "image"]
+    assert journal == attendu * 2  # le prompt est écrit par le modèle de langage avant qu'on le décharge
+
+
+def test_portraits_en_ligne_sans_dechargement(ctx, moteurs):
+    moteurs.decharger_ollama = lambda: pytest.fail("Ollama déchargé pour rien")
+    assert ctx.liberer_pour_portrait() == []  # FauxPortraits n'a pas utilise_la_carte
+
+
+def test_qualite_super(client, portraits):
+    assert client.get("/api/config").get_json()["portraits_super"] is True
+    npc_id = client.post("/api/bank", json=BROM).get_json()["id"]
+    assert client.post(f"/api/bank/{npc_id}/portrait?qualite=super").status_code == 200
+    av_id = client.post("/api/aventuriers", json={"nom": "Lia", "apparence": "Elfe rousse."}).get_json()["id"]
+    assert client.post(f"/api/aventuriers/{av_id}/portrait?qualite=super").status_code == 200
+    assert client.post(f"/api/bank/{npc_id}/portrait").status_code == 200
+    assert portraits.qualites_demandees == ["super", "super", "normale"]
+    r = client.post(f"/api/bank/{npc_id}/portrait?qualite=ultra")
+    assert r.status_code == 400 and "ultra" in r.get_json()["error"]
+    assert len(portraits.prompts) == 3  # refusé avant d'écrire le prompt ou de générer
+
+
+def test_qualite_super_absente_du_moteur_en_ligne(client, portraits):
+    portraits.qualites = ("normale",)  # Pollinations : une seule qualité
+    assert client.get("/api/config").get_json()["portraits_super"] is False
+    npc_id = client.post("/api/bank", json=BROM).get_json()["id"]
+    assert client.post(f"/api/bank/{npc_id}/portrait?qualite=super").status_code == 400
+
+
+
+
+class PortraitsCharges(PortraitsSurLaCarte):
+    """Modèle d'images chargé sur la carte (portraits faits juste avant la partie)."""
+
+    def __init__(self, journal, carte=True):
+        super().__init__(journal)
+        self.charge_ = True
+        self.carte = carte
+
+    def charge(self):
+        return self.charge_
+
+    def utilise_la_carte(self):
+        return self.carte
+
+    def decharger(self):
+        self.journal.append("images déchargées")
+        self.charge_ = False
+
+
+@pytest.mark.parametrize("dialogue, carte, attendu", [("local", True, True), ("lmstudio", True, True),
+                                                      ("claude", True, False), ("local", False, False)])
+def test_modele_d_images_rendu_avant_une_replique(ctx, client, moteurs, dialogue, carte, attendu):
+    journal = []
+    ctx.portraits = PortraitsCharges(journal, carte)
+    moteurs.choix["dialogue"] = dialogue
+    r = client.post("/api/npc/talk", json={"npc": BROM, "history": [{"speaker": None, "content": "Salut"}]})
+    assert r.status_code == 200
+    assert journal == (["images déchargées"] if attendu else [])
+    assert ctx.liberer_pour_dialogue() is False  # déjà rendu (ou rien à rendre)

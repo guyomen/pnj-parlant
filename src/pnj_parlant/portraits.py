@@ -4,8 +4,9 @@ Portraits des PNJ (facultatif) : une image générée pendant la préparation, g
 jouable sans réseau.
 
     [portraits] moteur = "aucun"     (défaut) pas de portraits
-                         "local"     Stable Diffusion Turbo sur ce PC (option portraits : diffusers) ;
-                                     le modèle (~2,5 Go) est téléchargé à la première génération
+                         "local"     Stable Diffusion sur ce PC (option portraits : diffusers) :
+                                     SD-Turbo (~2,5 Go, rapide) ou un modèle SDXL (~7 Go, bien plus
+                                     beau), téléchargé à la première génération
                          "en_ligne"  Pollinations (gratuit, sans clé) : réseau nécessaire, la description
                                      du PNJ est envoyée à ce service
 
@@ -13,10 +14,12 @@ Le générateur d'images comprend mieux l'anglais : le modèle de création (Cla
 de la fiche en une courte description ; s'il ne répond pas, la description est tirée telle quelle de la fiche.
 Le style de dessin est choisi par le scénario parmi STYLES (champ « style_portrait »), sinon [portraits] style.
 """
+import gc
 import importlib.util
 import io
 import json
 import logging
+import math
 import threading
 import time
 import urllib.error
@@ -126,11 +129,12 @@ def type_image(octets):
 
 class Aucun:
     nom = "aucun"
+    qualites = ("normale",)
 
     def disponible(self):
         return False
 
-    def generer(self, prompt, graine):
+    def generer(self, prompt, graine, qualite="normale"):
         raise PortraitIndisponible("Portraits désactivés : choisissez un moteur dans la page Options.")
 
 
@@ -139,6 +143,7 @@ class EnLigne:
     (une image toutes les 45 s par adresse IP en novembre 2026 : réponse 402 ou 429 avec Retry-After) : on attend
     puis on réessaie une fois si l'attente demandée ne dépasse pas `attente_max` secondes."""
     nom = "en_ligne"
+    qualites = ("normale",)
     URL = "https://image.pollinations.ai/prompt/"
 
     def __init__(self, cfg, dormir=time.sleep):
@@ -160,7 +165,7 @@ class EnLigne:
         with urllib.request.urlopen(requete, timeout=self.delai) as r:
             return r.read(TAILLE_MAX + 1)
 
-    def generer(self, prompt, graine):
+    def generer(self, prompt, graine, qualite="normale"):  # une seule qualité
         adresse = self.adresse(prompt, graine)
         try:
             try:
@@ -197,62 +202,240 @@ def attente_demandee(erreur):
         return 45.0 if erreur.code in (402, 429) else None
 
 
-class Local:
-    """Stable Diffusion Turbo (diffusers) : une image 512×512 en 1 à 4 étapes, sur la carte NVIDIA si elle est
-    disponible, sinon sur le processeur (de 20 s à 1 min). Chargé à la première génération, puis gardé."""
-    nom = "local"
+# Familles de modèles du moteur local : réglages de génération par défaut. Turbo (SD-Turbo, SDXL-Turbo) : distillé,
+# 1 à 4 étapes sans guidance (le negative prompt n'a alors aucun effet). SDXL (base, Juggernaut XL, RealVisXL…) :
+# 25 à 30 étapes, guidance 5 à 7, 1024 px, avec negative prompt.
+MODELE = "stabilityai/sd-turbo"
+NEGATIF = ("blurry, lowres, deformed, disfigured, bad anatomy, extra fingers, mutated hands, watermark, signature, "
+           "text, logo, frame, cropped, out of frame, modern clothing")
+FAMILLES = {
+    "turbo": {"etapes": 2, "guidance": 0.0, "taille": 512, "negatif": ""},
+    "sdxl": {"etapes": 28, "guidance": 6.0, "taille": 1024, "negatif": NEGATIF},
+}
+LIBERER_APRES = 10  # minutes sans portrait avant de rendre la mémoire du pipeline
+# Décodeur d'images de SDXL corrigé pour le calcul en 16 bits (même espace latent que tous les SDXL, 335 Mo) :
+# celui d'origine donne une image noire en 16 bits, diffusers le passe donc en 32 bits, ce qui ne tient plus
+# dans 10 Go au décodage d'une image de 1024 px (mesuré sur une RTX 3080 avec Juggernaut XL).
+VAE_SDXL = "madebyollin/sdxl-vae-fp16-fix"
+# Qualité « super » : l'image est agrandie (AGRANDIR), puis retravaillée par le même modèle (img2img, FORCE = part
+# de l'image refaite) : plus de détails sur le visage et les vêtements, 2 à 3 fois plus long.
+QUALITES = ("normale", "super")
+AGRANDIR = 1.5
+FORCE = 0.35
+LANCZOS = 1  # PIL.Image.Resampling.LANCZOS (sans importer PIL ici)
 
-    def __init__(self, cfg):
-        self.modele = cfg.get("modele", "stabilityai/sd-turbo")
-        self.etapes = int(cfg.get("etapes", 2))
-        self.taille = int(cfg.get("taille", 512))
+
+def famille_du_modele(modele, famille="auto"):
+    """« turbo » ou « sdxl » : `famille` si elle est connue, sinon d'après le nom du modèle (« turbo » ou
+    « lightning » dans le nom → turbo, sinon sdxl)."""
+    if famille in FAMILLES:
+        return famille
+    nom = str(modele or "").lower()
+    return "turbo" if "turbo" in nom or "lightning" in nom else "sdxl"
+
+
+def reglages_generation(cfg):
+    """{famille, etapes, guidance, taille, negatif} d'après [portraits.local] : valeurs de la famille, remplacées
+    par la table [portraits.local.<famille>]. Pour Turbo, etapes et taille de [portraits.local] comptent aussi
+    (anciens config.toml)."""
+    famille = famille_du_modele(cfg.get("modele", MODELE), cfg.get("famille", "auto"))
+    valeurs = dict(FAMILLES[famille])
+    if famille == "turbo":
+        valeurs.update({k: cfg[k] for k in ("etapes", "taille") if k in cfg})
+    propres = cfg.get(famille)
+    if isinstance(propres, dict):
+        valeurs.update({k: propres[k] for k in FAMILLES[famille] if k in propres})
+    try:
+        etapes = min(100, max(1, int(valeurs["etapes"])))
+        guidance = min(30.0, max(0.0, float(valeurs["guidance"])))
+        taille = min(2048, max(256, int(valeurs["taille"]) // 64 * 64))  # multiple de 64 (latents)
+    except (TypeError, ValueError):
+        log.warning("[portraits.local] réglage illisible : valeurs de la famille %s", famille)
+        etapes, guidance, taille = (FAMILLES[famille][k] for k in ("etapes", "guidance", "taille"))
+    return {"famille": famille, "etapes": etapes, "guidance": guidance, "taille": taille,
+            "negatif": str(valeurs["negatif"] or "")}
+
+
+def decodage_par_tuiles(pipe):
+    """Décode (et encode) l'image par tuiles : moins de mémoire vidéo pour une grande image. Passe par le VAE :
+    `pipe.enable_vae_tiling()` n'existe plus sur tous les pipelines (absent de l'img2img de diffusers 0.43)."""
+    vae = getattr(pipe, "vae", None)
+    if hasattr(vae, "enable_tiling"):
+        vae.enable_tiling()
+
+
+class Local:
+    """Stable Diffusion sur ce PC (diffusers) : SD-Turbo (512 px, 1 à 4 étapes) ou un modèle SDXL (1024 px, ~28
+    étapes), sur la carte NVIDIA si elle est disponible, sinon sur le processeur. Chargé à la première génération,
+    rendu après `liberer_apres` minutes sans portrait. Le modèle de langage local est déchargé avant chaque image
+    (Contexte.liberer_pour_portrait) : dialogue et portraits ne servent pas en même temps."""
+    nom = "local"
+    qualites = QUALITES
+
+    def __init__(self, cfg, minuteur=threading.Timer):
+        self.modele = str(cfg.get("modele", MODELE))
+        self.reglages = reglages_generation(cfg)
         self.appareil = cfg.get("appareil", "auto")
+        vae = str(cfg.get("vae", VAE_SDXL if self.reglages["famille"] == "sdxl" else "") or "")
+        self.vae = "" if vae == "aucun" else vae  # "aucun" : décodeur livré avec le modèle
+        self.delester = bool(cfg.get("delester", False))  # parties du modèle en mémoire vive, sur la carte au besoin
+        try:
+            self.liberer_apres = max(0.0, float(cfg.get("liberer_apres", LIBERER_APRES)))
+        except (TypeError, ValueError):
+            self.liberer_apres = float(LIBERER_APRES)
+        try:
+            self.agrandir = min(2.0, max(1.0, float(cfg.get("super_agrandir", AGRANDIR))))
+            self.force = min(0.8, max(0.1, float(cfg.get("super_force", FORCE))))
+        except (TypeError, ValueError):
+            self.agrandir, self.force = AGRANDIR, FORCE
+        self._minuteur_classe = minuteur
+        self._minuteur = None
         self._pipe = None
+        self._appareil = None
         self._verrou = threading.Lock()  # une génération à la fois
 
     def disponible(self):
         return all(importlib.util.find_spec(m) for m in ("torch", "diffusers", "transformers"))
 
+    def utilise_la_carte(self):
+        """Vrai si l'image sera calculée sur la carte graphique (il faut alors lui faire de la place)."""
+        if self.appareil == "cpu":
+            return False
+        if self._appareil is not None:
+            return self._appareil == "cuda"
+        return self.appareil == "cuda" or importlib.util.find_spec("torch") is not None  # "auto" : supposé
+
+    def _fichier_unique(self):
+        return self.modele.lower().endswith((".safetensors", ".ckpt"))
+
     def _charger(self):
+        import diffusers  # pylint: disable=import-outside-toplevel
         import torch  # pylint: disable=import-outside-toplevel
-        from diffusers import AutoPipelineForText2Image  # pylint: disable=import-outside-toplevel
         appareil = self.appareil
         if appareil == "auto":
             appareil = "cuda" if torch.cuda.is_available() else "cpu"
         # poids en 16 bits (téléchargement deux fois plus petit), calcul en 32 bits sur le processeur
         dtype = torch.float16 if appareil == "cuda" else torch.float32
-        log.info("Chargement de %s sur %s", self.modele, appareil)
-        pipe = AutoPipelineForText2Image.from_pretrained(self.modele, torch_dtype=dtype, variant="fp16")
-        pipe = pipe.to(appareil)
-        if appareil == "cuda":
+        log.info("Chargement de %s sur %s (famille %s)", self.modele, appareil, self.reglages["famille"])
+        options = {"torch_dtype": dtype}
+        if self.vae:  # VAE_SDXL par défaut pour SDXL : décodage en 16 bits, sans repasser en 32 bits
+            options["vae"] = diffusers.AutoencoderKL.from_pretrained(self.vae, torch_dtype=dtype)
+        if self._fichier_unique():  # fichier .safetensors téléchargé (Civitai…)
+            sdxl = self.reglages["famille"] == "sdxl" or "xl" in self.modele.lower()
+            classe = diffusers.StableDiffusionXLPipeline if sdxl else diffusers.StableDiffusionPipeline
+            pipe = classe.from_single_file(self.modele, **options)
+        else:
+            try:  # variante fp16 si le dépôt la publie (beaucoup de modèles SDXL dérivés ne l'ont pas)
+                pipe = diffusers.AutoPipelineForText2Image.from_pretrained(self.modele, variant="fp16", **options)
+            except (OSError, ValueError):
+                pipe = diffusers.AutoPipelineForText2Image.from_pretrained(self.modele, **options)
+        if appareil == "cuda" and self.delester:
+            pipe.enable_model_cpu_offload()  # petites cartes : un sous-modèle à la fois sur la carte
+            decodage_par_tuiles(pipe)
+        else:
+            pipe = pipe.to(appareil)
+        if appareil == "cuda" and (self.delester or self.reglages["famille"] == "turbo"):
             pipe.enable_attention_slicing()  # tient dans 4 Go de mémoire vidéo
         pipe.set_progress_bar_config(disable=True)
         self._pipe, self._appareil = pipe, appareil
         return pipe
 
-    def generer(self, prompt, graine):
+    def _hasard(self, graine):
+        import torch  # pylint: disable=import-outside-toplevel
+        # avec le délestage, le générateur reste sur le processeur (le pipeline y déplace les tenseurs)
+        return torch.Generator(device="cpu" if self.delester else self._appareil).manual_seed(graine)
+
+    def arguments(self, prompt, graine):
+        """Paramètres de l'appel au pipeline (negative prompt seulement s'il sert : guidance > 1)."""
+        r = self.reglages
+        args = {"prompt": prompt, "num_inference_steps": r["etapes"], "guidance_scale": r["guidance"],
+                "width": r["taille"], "height": r["taille"], "generator": self._hasard(graine)}
+        if r["negatif"] and r["guidance"] > 1:  # sans guidance (Turbo), le negative prompt est ignoré
+            args["negative_prompt"] = r["negatif"]
+        return args
+
+    def arguments_super(self, prompt, graine, image):
+        """Seconde passe de la qualité « super » : image agrandie, retravaillée à `force`. Taille multiple de 64.
+        Turbo : assez d'étapes pour qu'il en reste au moins deux une fois réduites par la force."""
+        r = self.reglages
+        taille = min(2048, int(r["taille"] * self.agrandir) // 64 * 64)
+        args = self.arguments(prompt, graine)
+        del args["width"], args["height"]
+        args["image"] = image.resize((taille, taille), LANCZOS)
+        args["strength"] = self.force
+        if r["famille"] == "turbo":
+            args["num_inference_steps"] = max(r["etapes"], math.ceil(2 / self.force))
+        return args
+
+    def _affiner(self, pipe, image, prompt, graine):
+        import diffusers  # pylint: disable=import-outside-toplevel
+        affinage = diffusers.AutoPipelineForImage2Image.from_pipe(pipe)  # mêmes poids : pas de mémoire en plus
+        affinage.set_progress_bar_config(disable=True)
+        if self._appareil == "cuda":
+            decodage_par_tuiles(affinage)  # image plus grande : décodage par tuiles
+        return affinage(**self.arguments_super(prompt, graine, image)).images[0]
+
+    def generer(self, prompt, graine, qualite="normale"):
         if not self.disponible():
             raise PortraitIndisponible("Portraits locaux : installez l'option portraits (uv sync --extra tout "
                                        "--extra portraits).")
         with self._verrou:
+            self._annuler_minuteur()
             try:
-                pipe = self._pipe or self._charger()
-            except OSError as e:
-                raise PortraitIndisponible(f"Modèle « {self.modele} » introuvable : la première génération le "
-                                           "télécharge (réseau nécessaire, environ 2,5 Go).") from e
-            import torch  # pylint: disable=import-outside-toplevel
-            try:
-                hasard = torch.Generator(device=self._appareil).manual_seed(graine)
-                image = pipe(prompt=prompt, num_inference_steps=self.etapes, guidance_scale=0.0,
-                             width=self.taille, height=self.taille, generator=hasard).images[0]
-            except RuntimeError as e:  # mémoire vidéo insuffisante (CUDA), en général avec Ollama chargé
-                log.warning("Portrait local : %s", e)
-                raise PortraitIndisponible("Portrait impossible : mémoire de la carte graphique insuffisante ? "
-                                           "Libérez-la (modèle de dialogue déchargé) ou choisissez « cpu » "
-                                           "pour [portraits.local] appareil.") from e
+                try:
+                    pipe = self._pipe or self._charger()
+                except OSError as e:
+                    raise PortraitIndisponible(f"Modèle « {self.modele} » introuvable : la première génération le "
+                                               "télécharge (réseau nécessaire, de 2,5 à 7 Go).") from e
+                try:
+                    image = pipe(**self.arguments(prompt, graine)).images[0]
+                    if qualite == "super":
+                        image = self._affiner(pipe, image, prompt, graine)
+                except RuntimeError as e:  # mémoire vidéo insuffisante (CUDA), en général avec un modèle de langage
+                    log.warning("Portrait local : %s", e)
+                    self._vider_cache()
+                    raise PortraitIndisponible("Portrait impossible : mémoire de la carte graphique insuffisante ? "
+                                               "Libérez-la (modèle de dialogue déchargé), activez « delester » ou "
+                                               "choisissez « cpu » pour [portraits.local] appareil.") from e
+            finally:
+                self._armer_minuteur()
         tampon = io.BytesIO()
         image.save(tampon, format="PNG")
         return tampon.getvalue(), "png"
+
+    # --- Mémoire : pipeline rendu après un temps sans portrait -------------------------------------
+    def charge(self):
+        return self._pipe is not None
+
+    def _armer_minuteur(self):
+        if self._pipe is None or not self.liberer_apres:
+            return
+        self._minuteur = self._minuteur_classe(self.liberer_apres * 60, self.decharger)
+        self._minuteur.daemon = True
+        self._minuteur.start()
+
+    def _annuler_minuteur(self):
+        if self._minuteur is not None:
+            self._minuteur.cancel()
+            self._minuteur = None
+
+    def decharger(self):
+        """Rend la mémoire du pipeline (carte graphique ou mémoire vive) ; rechargé à la génération suivante.
+        Attend la fin d'une génération en cours."""
+        with self._verrou:
+            self._annuler_minuteur()
+            if self._pipe is None:
+                return
+            self._pipe = None
+            log.info("Portraits : %s déchargé", self.modele)
+            self._vider_cache()
+
+    def _vider_cache(self):
+        """Rend à la carte la mémoire que PyTorch garde en réserve (après un déchargement ou un échec)."""
+        gc.collect()
+        if self._appareil == "cuda":
+            import torch  # pylint: disable=import-outside-toplevel
+            torch.cuda.empty_cache()
 
 
 def charger(cfg):

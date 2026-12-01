@@ -28,7 +28,9 @@ def config_get():
                     "modele_local": m.modele_local_installe(installes),
                     "modele_dialogue": modele_dialogue(m, installes),
                     "contexte_max": m.contexte_max(),
-                    "portraits": ctx.portraits.nom if ctx.portraits.disponible() else None})
+                    "portraits": ctx.portraits.nom if ctx.portraits.disponible() else None,
+                    "portraits_super": ctx.portraits.disponible()
+                    and "super" in getattr(ctx.portraits, "qualites", ())})
 
 
 @bp.get("/api/etat")

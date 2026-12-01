@@ -40,6 +40,17 @@ export const voixDuGenre = (voix, genre) => voix.filter(v => genre === "neutre" 
 // Initiale du nom, affichée à la place d'un portrait absent
 export const initiale = (nom) => (String(nom ?? "").trim()[0] ?? "?").toUpperCase();
 
+// Génération d'un portrait (PNJ ou aventurier) : adresse du POST et message d'attente. Qualité « super » (moteur
+// local, /api/config portraits_super) : image agrandie puis retravaillée, deux à trois fois plus longue.
+export function demandePortrait(chemin, qualite = "normale") {
+  const fine = qualite === "super";
+  return {
+    adresse: fine ? `${chemin}?qualite=super` : chemin,
+    message: fine ? "Portrait « super » en cours : deux passes, deux à trois fois plus long…"
+                  : "Le portrait se peint… (en local, le tout premier télécharge le modèle : patience)",
+  };
+}
+
 // Corps du PUT /api/scenario : `changements` par-dessus la version enregistrée (PUT remplace le scénario entier :
 // un champ n'en efface pas un autre). Notes du MJ non lues (`notesMasquees`) : non envoyées, gardées par le serveur.
 export function corpsScenario(enregistre, changements, notesMasquees = false) {

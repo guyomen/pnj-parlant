@@ -11,7 +11,7 @@ from flask import Blueprint, jsonify, request, send_file
 
 from ..portraits import PortraitIndisponible, prompt_portrait
 from .acces import mj
-from .entrees import contexte, corps, erreur
+from .entrees import contexte, corps, erreur, qualite_demandee
 
 bp = Blueprint("portraits", __name__)
 
@@ -39,9 +39,11 @@ def portrait_generer(npc_id):
     if not ctx.portraits.disponible():
         return erreur("Portraits désactivés : choisissez un moteur dans la page Options.", 400)
     npc.update(corps())
+    qualite = qualite_demandee(ctx)  # ?qualite=super : deux passes, plus long
     prompt = prompt_portrait(ctx.moteurs, npc, ctx.style_portrait())
+    ctx.liberer_pour_portrait()
     try:
-        octets, ext = ctx.portraits.generer(prompt, secrets.randbelow(2**31))
+        octets, ext = ctx.portraits.generer(prompt, secrets.randbelow(2**31), qualite)
     except PortraitIndisponible as e:
         return erreur(str(e), 503)
     if not ctx.banque.enregistrer_portrait(npc_id, octets, ext):  # supprimé pendant la génération

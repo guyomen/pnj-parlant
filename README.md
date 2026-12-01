@@ -239,6 +239,8 @@ Pour un autre modèle, remplacez `small` aux deux endroits de la commande et dan
 
 Chaque PNJ de la banque peut avoir un portrait, généré dans la page de préparation (onglet PNJ, bouton **Générer le portrait** à côté de son identité ; **Refaire** en tire un autre). Il s'affiche dans la fiche du PNJ pendant la partie et en vignette dans la banque. Le portrait part de la fiche telle qu'elle est à l'écran : modifiez l'apparence, puis refaites-le. Le modèle de création (Claude ou Ollama) traduit l'apparence en une courte description anglaise, que les générateurs d'images comprennent mieux.
 
+Avec le moteur local, le bouton **Super** à côté de **Générer le portrait** donne une image plus détaillée : elle est faite comme d'habitude, agrandie une fois et demie, puis retravaillée par le même modèle (img2img : visage, cheveux et vêtements plus fins). C'est deux à trois fois plus long, sans mémoire vidéo de plus. Réglages dans `[portraits.local]` : `super_agrandir` (1,5 ; jusqu'à 2) et `super_force` (0,35 : part de l'image refaite ; plus haut, l'image s'éloigne de la première).
+
 Le **style des portraits** se choisit par univers, dans l'onglet Apparence (carte visible quand un moteur de portraits est configuré) : **Peinture fantasy** (par défaut), **Manga** (animé japonais), **JDR années 80** (encre noir et blanc des premiers livres de jeu de rôle), **Photo** (réaliste) ou **Fait main** (crayon sur papier), ou un style créé pour l'univers (voir [Apparence](#apparence--thèmes-et-styles-de-portrait)). Il est enregistré dès le choix et voyage avec l'univers ; les portraits déjà faits ne changent pas, refaites-les. Sans choix, c'est `style` de `[portraits]` qui s'applique (en anglais).
 
 Les portraits sont rangés à côté des fiches (`pnj/<id>.png`) et partent avec l'univers exporté. La partie n'en génère jamais : elle reste jouable sans réseau. Section `[portraits]` de `config.toml` :
@@ -246,7 +248,7 @@ Les portraits sont rangés à côté des fiches (`pnj/<id>.png`) et partent avec
 | `moteur` | Comment | Réseau | Vitesse |
 |---|---|---|---|
 | `"aucun"` (défaut) | pas de portraits | — | — |
-| `"local"` | [Stable Diffusion Turbo](https://huggingface.co/stabilityai/sd-turbo) sur le PC (licence non commerciale : usage personnel) | seulement pour télécharger le modèle (~2,5 Go) au premier portrait | quelques secondes sur carte NVIDIA, 20 s à 1 min au processeur |
+| `"local"` | Stable Diffusion sur le PC : [SD-Turbo](https://huggingface.co/stabilityai/sd-turbo) par défaut (licence non commerciale : usage personnel), ou un modèle SDXL, bien plus beau (voir ci-dessous) | seulement pour télécharger le modèle (~2,5 Go pour SD-Turbo, ~7 Go pour SDXL) au premier portrait | SD-Turbo : quelques secondes sur carte NVIDIA, 20 s à 1 min au processeur ; SDXL : 10 à 20 s sur une RTX 3080 |
 | `"en_ligne"` | [Pollinations](https://pollinations.ai), gratuit et sans clé ; la description du PNJ est envoyée à ce service, et l'image porte un petit filigrane | à chaque portrait | 5 à 15 s ; l'accès gratuit limite à une image toutes les 45 s environ : l'application attend puis réessaie (jusqu'à une minute) |
 
 Le moteur local demande l'option `portraits` (diffusers ; PyTorch vient déjà avec la synthèse vocale) :
@@ -257,7 +259,18 @@ uv sync --extra tout --extra portraits
 
 **Windows et carte NVIDIA** : PyPI ne fournit sous Windows que PyTorch pour processeur (`torch ... +cpu`) : avec `appareil = "auto"`, les portraits se font alors au processeur, même avec une carte NVIDIA. Pour utiliser la carte, remplacez PyTorch par une roue CUDA, après l'installation : `uv pip install --reinstall torch --index-url https://download.pytorch.org/whl/cu128` (sans uv : `.venv\Scripts\python.exe -m pip install --force-reinstall torch --index-url https://download.pytorch.org/whl/cu128`), puis vérifiez avec `.venv\Scripts\python.exe -c "import torch; print(torch.cuda.is_available())"` (`True` attendu). Un `uv sync` ultérieur remet la version processeur : refaites alors la commande. Le projet ne change pas la source des paquets (`uv.lock` reste celui de PyPI). Sous Linux, la roue de PyPI contient déjà CUDA.
 
-Ollama ne génère pas d'images sous Windows ni sous Linux (sa génération d'images expérimentale était réservée à macOS, puis a été retirée). Avec un modèle de dialogue local sur une petite carte (4 Go), générez les portraits pendant la préparation, quand Ollama n'occupe pas la mémoire vidéo, ou mettez `appareil = "cpu"` dans `[portraits.local]`.
+**Modèles SDXL** (Stable Diffusion XL de base, ou ses dérivés : [Juggernaut XL](https://huggingface.co/RunDiffusion/Juggernaut-XL-v9), [RealVisXL](https://huggingface.co/SG161222/RealVisXL_V5.0)…) : des portraits en 1024 px bien plus détaillés, pour ~8 Go de mémoire vidéo. Mettez le nom Hugging Face du modèle dans `modele` de `[portraits.local]` (ou dans la page Options), ou le chemin d'un fichier `.safetensors` téléchargé (Civitai…) ; vérifiez la licence de chacun. La **famille** du modèle (`famille`, `"auto"` par défaut : turbo si « turbo » ou « lightning » est dans le nom, SDXL sinon) choisit les réglages par défaut :
+
+| Famille | Étapes | Guidance | Taille | Negative prompt |
+|---|---|---|---|---|
+| `turbo` (SD-Turbo, SDXL-Turbo) | 2 (`etapes`, 1 à 4) | 0 (sans guidance) | 512 px | sans effet |
+| `sdxl` | 28 | 6 | 1024 px | flou, mains ratées, texte, vêtements modernes… |
+
+Chaque valeur se remplace dans `[portraits.local.sdxl]` (ou `[portraits.local.turbo]`) : `etapes`, `guidance`, `taille`, `negatif` ; les étapes et la guidance de SDXL sont aussi dans la page Options. Un modèle dont le dépôt n'a pas de fichiers en 16 bits est chargé tel quel. Pour SDXL, le décodeur d'images est remplacé par [sdxl-vae-fp16-fix](https://huggingface.co/madebyollin/sdxl-vae-fp16-fix) (335 Mo, téléchargé avec le modèle) : celui d'origine doit calculer en 32 bits et ne tient plus dans 10 Go de mémoire vidéo au décodage d'une image de 1024 px ; `vae = "aucun"` garde celui du modèle. Mesuré sur une RTX 3080 (10 Go) avec Juggernaut XL : 8,6 s par portrait (18 s avec le chargement), 9 Go de mémoire vidéo au plus.
+
+**Mémoire vidéo** : dialogue et portraits ne servent pas en même temps (les portraits se font pendant la préparation). Avant chaque portrait calculé sur la carte graphique, le serveur décharge donc les modèles chargés dans Ollama (`liberer_ollama = true` ; le prochain dialogue les recharge), une fois la description anglaise écrite. Le modèle d'images reste chargé entre deux portraits, puis rend sa mémoire après 10 minutes sans portrait (`liberer_apres`, en minutes ; 0 = jamais), dès qu'un réglage des portraits change, ou dès la première réplique d'un PNJ avec un modèle de dialogue local (Ollama ou LM Studio). Sur une carte de 4 à 6 Go, `delester = true` garde le modèle en mémoire vive et le fait passer sur la carte par morceaux (plus lent). LM Studio n'est pas déchargé : faites-le depuis LM Studio si la place manque.
+
+Ollama ne génère pas d'images sous Windows ni sous Linux (sa génération d'images expérimentale était réservée à macOS, puis a été retirée). Avec SD-Turbo sur une petite carte (4 Go), vous pouvez aussi mettre `appareil = "cpu"` dans `[portraits.local]`.
 
 ## Configuration
 
@@ -299,7 +312,7 @@ src/pnj_parlant/
   reglages.py               réglages modifiables dans la page Options (catalogue, validation, écriture de config.toml)
   voix.py                   synthèse vocale (Pocket TTS, Piper, Edge) et attribution des voix
   stt.py                    reconnaissance vocale (faster-whisper)
-  portraits.py              portraits des PNJ : Stable Diffusion Turbo (local) ou Pollinations (en ligne)
+  portraits.py              portraits des PNJ : Stable Diffusion local (SD-Turbo ou SDXL) ou Pollinations (en ligne)
   banque.py                 banque de PNJ et scénario (fichiers JSON)
   systeme.py                état de la carte graphique et d'Ollama
   generer.py                remplissage de la banque en lot (pnj-banque)
@@ -332,7 +345,7 @@ python tests/e2e/lancer.py  # parcours complet dans Edge ou Chrome sans écran (
 
 ## Licence
 
-PNJ parlants est distribué sous licence **GNU GPL 3.0 ou ultérieure** (fichier [`LICENSE`](LICENSE)), en cohérence avec Piper, moteur de voix facultatif sous GPL. Les polices de `static/fonts/` restent sous SIL Open Font License 1.1 ([`OFL.txt`](src/pnj_parlant/static/fonts/OFL.txt)). Le modèle de portraits Stable Diffusion Turbo, les voix et les modèles de langage gardent chacun leur propre licence.
+PNJ parlants est distribué sous licence **GNU GPL 3.0 ou ultérieure** (fichier [`LICENSE`](LICENSE)), en cohérence avec Piper, moteur de voix facultatif sous GPL. Les polices de `static/fonts/` restent sous SIL Open Font License 1.1 ([`OFL.txt`](src/pnj_parlant/static/fonts/OFL.txt)). Les modèles de portraits (SD-Turbo, SDXL et ses dérivés), les voix et les modèles de langage gardent chacun leur propre licence.
 
 ## Pistes pour la suite
 

@@ -59,6 +59,15 @@ def fiche_recue(npc):
     return propre
 
 
+def qualite_demandee(ctx):
+    """Qualité d'un portrait demandée par `?qualite=` (« normale » par défaut, « super » : plus long, plus
+    détaillé) ; EntreeInvalide (400) si le moteur de portraits ne la propose pas."""
+    qualite = request.args.get("qualite", "normale")
+    if qualite not in getattr(ctx.portraits, "qualites", ("normale",)):
+        raise EntreeInvalide(f"Qualité « {qualite[:20]} » non proposée par ce moteur de portraits.")
+    return qualite
+
+
 def masquer(donnee, *champs):
     """Copie sans les champs réservés au MJ (secret d'un PNJ, notes_mj du scénario et des lieux), pour un appareil
     sans mot de passe du MJ (décision D1). Le champ est retiré, pas vidé : renvoyé tel quel, il ne change rien."""

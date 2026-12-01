@@ -234,3 +234,38 @@ class TestLMStudioFiche:
         m = moteurs(moteurs={"creation": "lmstudio", "dialogue": "lmstudio"})
         assert m.contexte_max() is None  # aucun modèle connu : pas d'exception
 
+
+
+# --- Déchargement d'Ollama avant un portrait --------------------------------------------------------
+class TestDechargerOllama:
+    def test_decharge_chaque_modele_charge(self, monkeypatch):
+        requetes = []
+
+        def urlopen(req, timeout=None):
+            url = req if isinstance(req, str) else req.full_url
+            requetes.append((url, json.loads(req.data) if not isinstance(req, str) else None))
+            if url.endswith("/api/ps"):
+                return Reponse({"models": [{"name": "qwen3:8b"}, {"name": "gemma3:12b"}]})
+            return Reponse({"done": True, "done_reason": "unload"})
+        monkeypatch.setattr(module.urllib.request, "urlopen", urlopen)
+        assert moteurs().decharger_ollama() == ["qwen3:8b", "gemma3:12b"]
+        assert requetes == [("http://ollama:11434/api/ps", None),
+                            ("http://ollama:11434/api/generate", {"model": "qwen3:8b", "keep_alive": 0}),
+                            ("http://ollama:11434/api/generate", {"model": "gemma3:12b", "keep_alive": 0})]
+
+    def test_ollama_injoignable_ou_refus(self, monkeypatch):
+        def injoignable(req, timeout=None):
+            raise module.urllib.error.URLError("refusé")
+        monkeypatch.setattr(module.urllib.request, "urlopen", injoignable)
+        assert moteurs().decharger_ollama() == []
+
+        def refus(req, timeout=None):
+            if isinstance(req, str):
+                return Reponse({"models": [{"name": "qwen3:8b"}]})
+            raise erreur_http(500, url=req.full_url)
+        monkeypatch.setattr(module.urllib.request, "urlopen", refus)
+        assert moteurs().decharger_ollama() == []
+
+    def test_rien_sans_moteur_local(self, monkeypatch):
+        monkeypatch.setattr(module.urllib.request, "urlopen", lambda *a, **k: pytest.fail("Ollama contacté"))
+        assert moteurs(moteurs={"creation": "claude", "dialogue": "lmstudio"}).decharger_ollama() == []

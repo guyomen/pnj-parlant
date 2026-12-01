@@ -112,10 +112,32 @@ moteur = "aucun"           # "aucun" : pas de portraits ;
 # style = "head and shoulders portrait, medieval fantasy character, detailed painting, soft dramatic lighting, plain dark background"
 
 [portraits.local]
-modele = "stabilityai/sd-turbo"   # modèle Hugging Face (licence non commerciale : usage personnel)
-etapes = 2                 # 1 à 4 : plus = un peu plus détaillé, plus lent
+modele = "stabilityai/sd-turbo"   # modèle Hugging Face, ou chemin d'un fichier .safetensors (Civitai…) :
+                           #   "stabilityai/sd-turbo" : rapide, 512 px, ~2,5 Go, 4 Go de VRAM (licence non commerciale) ;
+                           #   un modèle SDXL, bien plus beau mais plus lent (~7 Go, 8 Go de VRAM ou « delester ») :
+                           #   "stabilityai/stable-diffusion-xl-base-1.0", "RunDiffusion/Juggernaut-XL-v9",
+                           #   "SG161222/RealVisXL_V5.0"… (vérifiez la licence de chacun)
+# famille = "auto"         # réglages par défaut : "turbo" (2 étapes, sans guidance, 512 px) ou "sdxl" (28 étapes,
+                           # guidance 6, 1024 px, negative prompt) ; "auto" : turbo si « turbo » ou « lightning »
+                           # est dans le nom du modèle, sdxl sinon
+etapes = 2                 # Turbo seulement : 1 à 4 ; plus = un peu plus détaillé, plus lent
 appareil = "auto"          # "auto" (carte NVIDIA si disponible), "cuda" ou "cpu"
-# taille = 512
+# taille = 512             # Turbo seulement
+# delester = false         # true : le modèle reste en mémoire vive et passe sur la carte par morceaux (cartes de
+                           # 4 à 6 Go avec SDXL ; plus lent)
+# liberer_apres = 10       # minutes sans portrait avant de rendre la mémoire du modèle d'images ; 0 = jamais
+# liberer_ollama = true    # avant chaque portrait calculé sur la carte, décharge les modèles chargés dans Ollama
+                           # (le dialogue les recharge) ; false si la carte est assez grande pour les deux
+# vae = "madebyollin/sdxl-vae-fp16-fix"  # décodeur d'images ; défaut pour SDXL : celui-ci (335 Mo, décodage en
+                           # 16 bits : celui d'origine ne tient pas dans 10 Go en 1024 px) ; "aucun" : celui du modèle
+# super_agrandir = 1.5     # qualité « super » (bouton Super) : image agrandie (1 à 2), puis retravaillée
+# super_force = 0.35       # part de l'image refaite à la seconde passe (0,1 à 0,8)
+
+# [portraits.local.sdxl]   # remplace les valeurs de la famille SDXL (même chose avec [portraits.local.turbo])
+# etapes = 28              # 25 à 30 : bon compromis ; au-delà, peu de gain
+# guidance = 6.0           # fidélité au prompt : 5 à 7 ; trop haut, l'image sature
+# taille = 1024            # côté de l'image en pixels (multiple de 64)
+# negatif = "blurry, lowres, deformed, bad anatomy, extra fingers, watermark, text, modern clothing"
 
 [portraits.en_ligne]
 # taille = 512

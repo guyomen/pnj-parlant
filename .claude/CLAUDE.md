@@ -31,7 +31,7 @@ src/pnj_parlant/
   moteurs.py         # LLM : Claude (API Anthropic), Ollama ou LM Studio (API compatible OpenAI)
   reglages.py        # réglages de la page Options : catalogue, validation, écriture de config.toml (tomlkit)
   voix.py, stt.py    # synthèse (Pocket TTS, Piper, Edge) ; reconnaissance (faster-whisper)
-  portraits.py       # portraits des PNJ (facultatif) : SD-Turbo local (diffusers) ou Pollinations en ligne
+  portraits.py       # portraits des PNJ (facultatif) : SD-Turbo ou SDXL local (diffusers) ou Pollinations
   banque.py          # banque de PNJ, scénario, lieux et aventuriers (JSON dans pnj/)
   systeme.py         # état GPU (nvidia-smi, sinon sysfs Linux ou registre Windows) et Ollama
   generer.py         # pnj-banque 20 [--metier ...]

@@ -139,6 +139,33 @@ class Moteurs:
         except (OSError, ValueError, KeyError):
             return []
 
+    def decharger_ollama(self):
+        """Décharge de la carte graphique les modèles chargés dans Ollama (/api/ps, puis keep_alive 0), pour faire
+        de la place à un portrait local ; le prochain appel au modèle le recharge. Seulement si un moteur de
+        langage est « local ». Renvoie les noms déchargés ; Ollama injoignable → []."""
+        if "local" not in self.choix.values():
+            return []
+        url = self.local_cfg.get("url", "http://localhost:11434").rstrip("/")
+        try:
+            with urllib.request.urlopen(f"{url}/api/ps", timeout=3) as r:
+                charges = [m["name"] for m in json.loads(r.read()).get("models", [])]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            log.info("Ollama : modèles chargés inconnus (%s)", e)
+            return []
+        decharges = []
+        for nom in charges:
+            req = urllib.request.Request(f"{url}/api/generate", data=json.dumps({"model": nom, "keep_alive": 0})
+                                         .encode(), headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    r.read()
+                decharges.append(nom)
+            except OSError as e:
+                log.warning("Ollama : %s non déchargé (%s)", nom, e)
+        if decharges:
+            log.info("Ollama : %s déchargé(s) pour un portrait", ", ".join(decharges))
+        return decharges
+
     def modele_local_installe(self, installes):
         """Nom du modèle configuré tel qu'Ollama le liste (« mistral-nemo » → « mistral-nemo:latest »)."""
         nom = self.local_cfg.get("modele", "")
