@@ -101,8 +101,9 @@ appareil = "cpu"           # "cpu", ou "cuda" pour une carte NVIDIA (demande les
 moteur = "aucun"           # "aucun" : pas de portraits ;
                            # "local" : Stable Diffusion Turbo sur ce PC, sans réseau une fois le modèle téléchargé
                            #           (~2,5 Go à la première génération) ; demande l'option portraits :
-                           #           uv sync --extra tout --extra portraits ; quelques secondes sur carte NVIDIA,
-                           #           de 20 s à 1 min au processeur ;
+                           #           uv sync --extra tout --extra portraits ; Windows AMD : remplacer PyTorch CPU
+                           #           par ROCm (voir README) ; quelques secondes sur carte NVIDIA,
+                           #           environ 2 min pour SDXL sur RX 6600 XT avec délestage ;
                            # "en_ligne" : Pollinations, gratuit et sans clé, mais réseau nécessaire et la
                            #           description du PNJ est envoyée à ce service.
 # Les portraits sont rangés à côté des fiches (pnj/<id>.png) et exportés avec l'univers : la partie n'en
@@ -121,10 +122,10 @@ modele = "stabilityai/sd-turbo"   # modèle Hugging Face, ou chemin d'un fichier
                            # guidance 6, 1024 px, negative prompt) ; "auto" : turbo si « turbo » ou « lightning »
                            # est dans le nom du modèle, sdxl sinon
 etapes = 2                 # Turbo seulement : 1 à 4 ; plus = un peu plus détaillé, plus lent
-appareil = "auto"          # "auto" (carte NVIDIA si disponible), "cuda" ou "cpu"
+appareil = "auto"          # "auto" (GPU si PyTorch le détecte : CUDA ou ROCm), "cuda" ou "cpu"
 # taille = 512             # Turbo seulement
-# delester = false         # true : le modèle reste en mémoire vive et passe sur la carte par morceaux (cartes de
-                           # 4 à 6 Go avec SDXL ; plus lent)
+# delester = false         # true : le modèle reste en mémoire vive et passe sur la carte par morceaux
+                           # (utile sur les petites cartes ; plus lent, testé avec SDXL sur RX 6600 XT/8 Go)
 # liberer_apres = 10       # minutes sans portrait avant de rendre la mémoire du modèle d'images ; 0 = jamais
 # liberer_ollama = true    # avant chaque portrait calculé sur la carte, décharge les modèles chargés dans Ollama
                            # (le dialogue les recharge) ; false si la carte est assez grande pour les deux

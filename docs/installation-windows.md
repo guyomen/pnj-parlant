@@ -90,6 +90,46 @@ Ensuite, la plupart des réglages se changent aussi dans l'application : bouton 
 
 `config.toml` contient votre clé : ne le partagez pas. C'est `config.toml.example` qui se partage.
 
+### Portraits locaux sur une carte AMD (facultatif)
+
+La génération locale d'images utilise PyTorch. Sous Windows, l'installation standard prend la version processeur ; pour utiliser une carte AMD, il faut la remplacer par PyTorch avec ROCm. Cette procédure a été testée sur Windows 11 avec Python 3.13 et une Radeon RX 6600 XT.
+
+1. Mettez à jour le pilote AMD Software: Adrenalin Edition, puis ouvrez PowerShell dans le dossier du projet.
+2. Installez l'option portraits :
+
+   ```powershell
+   uv sync --extra tout --extra portraits
+   ```
+
+3. Remplacez PyTorch CPU par les paquets AMD ROCm 10.0.0 (la variante `device-all` installe les noyaux pour plusieurs architectures et prend beaucoup de place ; l'installation et le modèle SDXL ont utilisé environ 13 Go lors du test) :
+
+   ```powershell
+   uv pip install --reinstall --python .\.venv\Scripts\python.exe --index-url https://stable.repo.amd.com/rocm/whl-next/ "torch[device-all]==2.13.0+rocm10.0.0" "torchvision[device-all]==0.28.0+rocm10.0.0" "torchaudio==2.11.0.2+rocm10.0.0"
+   ```
+
+4. Vérifiez que PyTorch détecte la carte :
+
+   ```powershell
+   .\.venv\Scripts\python.exe -c "import torch; print('PyTorch:', torch.__version__); print('ROCm:', torch.version.hip); print('GPU disponible:', torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'GPU non détecté')"
+   ```
+
+   La commande doit afficher `True` et `AMD Radeon RX 6600 XT`. ROCm expose ici la carte AMD par l'API `torch.cuda` de PyTorch.
+5. Dans `config.toml`, choisissez le moteur local et un modèle SDXL :
+
+   ```toml
+   [portraits]
+   moteur = "local"
+
+   [portraits.local]
+   modele = "RunDiffusion/Juggernaut-XL-v9"
+   appareil = "auto"
+   delester = true
+   ```
+
+   Avec 8 Go de VRAM, gardez `delester = true` pour SDXL. Le premier portrait télécharge le modèle (environ 7 Go) et le VAE ; le test RX 6600 XT a généré une image de 1024 px en 28 étapes en environ 130 secondes. `liberer_ollama = true` (valeur par défaut) décharge le modèle de dialogue avant le portrait et aide à libérer la VRAM.
+
+Un prochain `uv sync` réinstalle PyTorch CPU : répétez alors l'étape 3. La matrice de compatibilité AMD ne garantit pas toutes les cartes et tous les pilotes ; cette procédure n'a été validée que sur la RX 6600 XT. La génération testée a aussi affiché un avertissement MIOpen sur une bibliothèque d'optimisation absente, sans empêcher la création du PNG. Voir les [instructions AMD de ComfyUI](https://docs.comfy.org/installation/manual_install) et la [compatibilité ROCm](https://rocm.docs.amd.com/en/docs-10.0.0/compatibility/compatibility-matrix.html).
+
 ## 4. Le modèle local
 
 Suivez **4A** pour une carte NVIDIA, **4B** pour une carte AMD.
