@@ -21,8 +21,8 @@ Le dialogue côté navigateur (qui répond, tours, voix) est dans `partie.md` ; 
   repli navigateur).
 
 ## POST /api/npc/talk {npc, presents, history, lieu, longueur, aventurier}
-- Avant la réplique : `ctx.liberer_pour_dialogue()` rend la mémoire vidéo d'un modèle d'images local encore chargé
-  (voir `portraits.md`).
+- Avant la réplique : `ctx.liberer_pour_langage("dialogue")` gare en mémoire vive un modèle d'images local encore
+  sur la carte (voir `portraits.md`) ; `creer_pnj` (/api/npc/generate, pnj-banque) fait de même pour « creation ».
 - Prompt système = fiche + univers + lieux (dialogue.py). Le PNJ sait où il est, et s'il accompagne le voyageur
   hors de son lieu habituel. Le `secret` est relu dans la banque (voir `serveur.md`, accès).
 - `history` : toute la scène, `[{speaker: nom du PNJ ou null pour le joueur, content}]`, salutations comprises,

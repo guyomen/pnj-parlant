@@ -146,16 +146,15 @@ class Contexte:
             return []
         return self.moteurs.decharger_ollama()
 
-    def liberer_pour_dialogue(self):
-        """Avant une réplique d'un modèle local (Ollama, LM Studio) : rend la mémoire vidéo du modèle d'images s'il
-        est encore chargé (portraits faits juste avant la partie), sans attendre `liberer_apres`."""
-        portraits = self.portraits
-        if self.moteurs.choix.get("dialogue") == "claude" or not getattr(portraits, "charge", lambda: False)():
+    def liberer_pour_langage(self, role="dialogue"):
+        """Avant un appel au modèle de langage local (Ollama, LM Studio) du `role` (« dialogue » : réplique ;
+        « creation » : fiche, description d'un portrait) : sort le modèle d'images de la carte graphique (garé en
+        mémoire vive, voir portraits.Local.garer). Sans cela, Ollama manque de mémoire vidéo et la description d'un
+        portrait retombait en silence sur la fiche brute. Vrai si le modèle d'images a été déplacé."""
+        garer = getattr(self.portraits, "garer", None)
+        if self.moteurs.choix.get(role) == "claude" or garer is None or not self.portraits.utilise_la_carte():
             return False
-        if not portraits.utilise_la_carte():
-            return False
-        portraits.decharger()
-        return True
+        return garer()
 
     def style_portrait(self):
         """Suite du prompt des portraits : le style choisi par le scénario, sinon celui de config.toml."""
@@ -243,6 +242,7 @@ class Contexte:
     def creer_pnj(self, role="", nom="", genre="", consignes="", lieu=""):
         """Fiche d'un nouveau PNJ, avec sa voix, rattaché au lieu `lieu` (identifiant) s'il existe.
         Lève ValueError ou MoteurIndisponible."""
+        self.liberer_pour_langage("creation")
         npc = fiches.creer(self.moteurs, self.banque.scenario(), role, nom, genre, consignes,
                            lieu=self.banque.lieu(lieu), lieux=self.banque.lieux())
         npc["voix"] = voix.attribuer(self.tts, npc)

@@ -47,8 +47,12 @@ def test_prompt_traduit_par_le_modele_de_langage():
 
 @pytest.mark.parametrize("reponse", [MoteurIndisponible("Ollama arrêté"), "pas du JSON", '{"autre": 1}', "[1]"])
 def test_prompt_sans_modele_de_langage_tire_de_la_fiche(reponse):
-    assert prompt_portrait(Langage(reponse), BROM, "") == "man, forgeron, Un colosse au tablier brûlé."
-    assert prompt_portrait(Langage(reponse), {"genre": "?"}) == f"{STYLE}, person"
+    avertissements = []
+    # genre en dernier : en tête, « man » l'emportait sur « squelette » (Oscar, de l'exemple Pré-Novice)
+    assert prompt_portrait(Langage(reponse), BROM, "", avertissements.append) == \
+        "forgeron, Un colosse au tablier brûlé., man"
+    assert len(avertissements) == 1 and "fiche telle quelle" in avertissements[0]
+    assert prompt_portrait(Langage(reponse), {"genre": "?"}) == f"{STYLE}, person"  # sans avertir : rien ne casse
 
 
 def test_styles_de_dessin():
@@ -373,9 +377,12 @@ class PortraitsCharges(PortraitsSurLaCarte):
     def utilise_la_carte(self):
         return self.carte
 
-    def decharger(self):
-        self.journal.append("images déchargées")
+    def garer(self):
+        if not self.charge_ or not self.carte:
+            return False
+        self.journal.append("images garées")
         self.charge_ = False
+        return True
 
 
 @pytest.mark.parametrize("dialogue, carte, attendu", [("local", True, True), ("lmstudio", True, True),
@@ -386,5 +393,37 @@ def test_modele_d_images_rendu_avant_une_replique(ctx, client, moteurs, dialogue
     moteurs.choix["dialogue"] = dialogue
     r = client.post("/api/npc/talk", json={"npc": BROM, "history": [{"speaker": None, "content": "Salut"}]})
     assert r.status_code == 200
-    assert journal == (["images déchargées"] if attendu else [])
-    assert ctx.liberer_pour_dialogue() is False  # déjà rendu (ou rien à rendre)
+    assert journal == (["images garées"] if attendu else [])
+    assert ctx.liberer_pour_langage() is False  # déjà garé (ou rien à garer)
+
+
+def test_carte_au_modele_de_langage_avant_la_description_du_portrait(ctx, client, moteurs):
+    """Portraits à la suite : le modèle d'images, resté sur la carte, est garé avant que le modèle de langage écrive
+    la description (sinon Ollama manque de mémoire vidéo), puis Ollama est déchargé avant l'image."""
+    journal = []
+    ctx.portraits = PortraitsCharges(journal)
+    fiche = moteurs.fiche
+
+    def ecrire(system, demande, schema):
+        journal.append("prompt")
+        portrait = "prompt" in schema["properties"]
+        return json.dumps({"prompt": "a burly blacksmith"}) if portrait else fiche(system, demande, schema)
+    moteurs.fiche = ecrire
+    moteurs.decharger_ollama = lambda: journal.append("ollama déchargé") or ["faux"]
+    npc_id = client.post("/api/bank", json=BROM).get_json()["id"]
+    r = client.post(f"/api/bank/{npc_id}/portrait")
+    assert r.status_code == 200 and r.get_json()["avertissement"] == ""
+    assert journal == ["images garées", "prompt", "ollama déchargé", "image"]
+    ctx.portraits.charge_ = True  # remis sur la carte par la génération
+    journal.clear()
+    assert client.post("/api/npc/generate", json={"role": "forgeron"}).status_code == 200
+    assert journal == ["images garées", "prompt"]  # création d'une fiche : même chose
+
+
+def test_avertissement_quand_la_description_retombe_sur_la_fiche(client, moteurs):
+    moteurs.fiche_json = MoteurIndisponible("cudaMalloc failed: out of memory")
+    npc_id = client.post("/api/bank", json=BROM).get_json()["id"]
+    r = client.post(f"/api/bank/{npc_id}/portrait")
+    assert r.status_code == 200 and "out of memory" in r.get_json()["avertissement"]
+    av_id = client.post("/api/aventuriers", json={"nom": "Lia", "apparence": "Elfe rousse."}).get_json()["id"]
+    assert "fiche telle quelle" in client.post(f"/api/aventuriers/{av_id}/portrait").get_json()["avertissement"]

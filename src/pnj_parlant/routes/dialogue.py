@@ -62,7 +62,7 @@ def talk():
     aventurier = aventurier if aventurier and aventurier["nom"] else None
     system = dialogue.consignes(npc, ctx.banque.scenario()["monde"], presents, phrases_max, lieu, lieux,
                                 aventurier, dialogue.a_des_jets(history))
-    ctx.liberer_pour_dialogue()  # modèle d'images encore chargé : la carte revient au modèle de langage
+    ctx.liberer_pour_langage("dialogue")  # modèle d'images encore sur la carte : garé en mémoire vive
     try:
         usage = {}
         morceaux = ctx.moteurs.replique(system, dialogue.messages(npc["nom"], history, presents, aventurier),

@@ -98,8 +98,9 @@ pytest && npm test                   # tests, sans réseau ni modèle ; e2e : py
 ## État
 - Machine de dev Linux en tout-local (`qwen3:4b-instruct`, NVIDIA T400 4 Go, port 7800 en HTTPS),
   Ollama dans Docker sur le GPU.
-- Poste Windows : serveur lancé par l'utilisateur sur 192.168.1.21:5000 (fichiers statiques servis depuis le dépôt :
-  un rechargement suffit ; le code Python demande de relancer le serveur).
+- Serveur de référence sur la machine `simulator` (Ubuntu, RTX 3080 10 Go, Ollama local, Juggernaut XL pour les
+  portraits), port 5000 en HTTPS : le poste Windows développe et y envoie le code avec un outil propre à sa machine,
+  hors du dépôt. Le serveur n'est plus lancé sur le poste Windows.
 
 ## Pistes pour la suite
 - Contexte de monde plus riche (ville, rumeurs du jour) et inventaire/prix fixes pour les marchands.

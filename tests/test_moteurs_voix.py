@@ -292,6 +292,7 @@ class FauxPipe:
 
     def to(self, appareil):
         self.appareil = appareil
+        self.deplacements = getattr(self, "deplacements", []) + [appareil]
         return self
 
     def enable_attention_slicing(self):
@@ -477,3 +478,23 @@ class TestPortraitLocal:
         assert portraits.Local({"modele": "RunDiffusion/Juggernaut-XL-v9"}).vae == portraits.VAE_SDXL
         assert portraits.Local({"modele": "RunDiffusion/Juggernaut-XL-v9", "vae": "aucun"}).vae == ""
         assert portraits.Local({}).vae == ""  # SD-Turbo garde le sien
+
+    def test_gare_en_memoire_vive_puis_remis_sur_la_carte(self, sd):
+        sd.cuda = True
+        local = portraits.Local({"modele": "RunDiffusion/Juggernaut-XL-v9", "liberer_apres": 0})
+        assert local.garer() is False  # rien de chargé
+        local.generer("a", 1)
+        assert local.garer() is True and sd.pipe.appareil == "cpu" and sd.vides == [1]
+        assert local.garer() is False  # déjà garé
+        assert local.charge()  # toujours chargé : pas relu sur le disque
+        local.generer("b", 2)
+        assert sd.pipe.deplacements == ["cuda", "cpu", "cuda"] and len(sd.chargements) == 1
+
+    def test_rien_a_garer_sur_le_processeur_ou_en_delestage(self, sd):
+        processeur = portraits.Local({"appareil": "cpu", "liberer_apres": 0})
+        processeur.generer("a", 1)
+        assert processeur.garer() is False
+        sd.cuda = True
+        delestage = portraits.Local({"delester": True, "liberer_apres": 0})
+        delestage.generer("a", 1)
+        assert delestage.garer() is False  # accelerate le garde déjà hors de la carte

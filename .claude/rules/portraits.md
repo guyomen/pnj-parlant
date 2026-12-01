@@ -25,6 +25,8 @@ paths:
 
 ## Moteur local (Local) et mémoire vidéo
 - Familles `FAMILLES` : `turbo` (2 étapes, guidance 0, 512 px, pas de négatif) et `sdxl` (28, 6, 1024 px, `NEGATIF`).
+  `NEGATIF` sans terme d'anatomie (deformed, bad anatomy, mutated hands…) : mesuré sur Juggernaut XL, ils faisaient
+  d'Oscar (squelette) un homme ordinaire sur chaque graine ; sans eux, un squelette.
   `famille_du_modele(modele, famille)` : `famille` si connue, sinon « turbo »/« lightning » dans le nom → turbo, sinon
   sdxl. `reglages_generation(cfg)` (pur) : valeurs de la famille ← `etapes`/`taille` de `[portraits.local]` (Turbo
   seulement : anciens config.toml) ← table `[portraits.local.<famille>]` ; bornées (taille multiple de 64), valeur
@@ -53,9 +55,16 @@ paths:
   (vrai par défaut) → `Moteurs.decharger_ollama()` : `/api/ps` puis `/api/generate {model, keep_alive: 0}` pour chaque
   modèle chargé, seulement si un moteur de langage est `local` ; erreurs → journal, jamais d'exception. LM Studio
   n'est pas déchargé.
-- Inverse : `Contexte.liberer_pour_dialogue()`, appelé par `/api/npc/talk` avant `replique` : si le dialogue n'est pas
-  Claude et que le moteur de portraits a `charge()` et `utilise_la_carte()` → `decharger()` (pas pour
-  /api/npc/generate ni pour le prompt d'un portrait : ils déchargeraient SDXL à chaque image).
+- Inverse : `Contexte.liberer_pour_langage(role)` avant tout appel au modèle de langage local (role « dialogue » :
+  /api/npc/talk ; « creation » : `creer_pnj` et les deux routes POST portrait, AVANT `prompt_portrait`) : si ce rôle
+  n'est pas Claude et que le moteur de portraits `utilise_la_carte()` → `garer()` : `pipe.to("cpu")` (reste chargé
+  en mémoire vive, `_sur_carte` faux), `generer` le remet sur la carte (`to("cuda")`, 1 à 2 s au lieu de ~10 s de
+  rechargement). Rien à garer au processeur ni en délestage. Sans cela (vu le 2026-12-01), au 2e portrait d'une
+  série, SDXL occupait 9,6 Go : Ollama échouait (`cudaMalloc failed: out of memory`) et la description retombait sur
+  la fiche brute (Oscar, squelette de l'exemple, peint en homme ordinaire).
+- Repli de `prompt_portrait` : métier, apparence, puis genre en dernier (« man » en tête l'emportait) ; journal en
+  avertissement et `avertir(message)` → `avertissement` de la réponse des routes POST portrait (vide sinon), affiché
+  par creation.js dans `#portraitStatus` / `#avPortraitStatus`.
 - Tests : `test_moteurs_voix.py` (faux torch/diffusers : variante absente, fichier unique, délestage, minuteur),
   `test_portraits.py` (familles, ordre prompt → déchargement → image), `test_moteurs_local.py` (`decharger_ollama`).
 

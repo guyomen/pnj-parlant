@@ -137,7 +137,8 @@ appareil = "auto"          # "auto" (carte NVIDIA si disponible), "cuda" ou "cpu
 # etapes = 28              # 25 à 30 : bon compromis ; au-delà, peu de gain
 # guidance = 6.0           # fidélité au prompt : 5 à 7 ; trop haut, l'image sature
 # taille = 1024            # côté de l'image en pixels (multiple de 64)
-# negatif = "blurry, lowres, deformed, bad anatomy, extra fingers, watermark, text, modern clothing"
+# negatif = "blurry, lowres, watermark, text, modern clothing"  # éviter « deformed, bad anatomy… » : les
+                           # créatures (squelette, gobelin…) deviennent alors des humains
 
 [portraits.en_ligne]
 # taille = 512

@@ -101,16 +101,21 @@ def description(npc):
     return "\n".join(f"{titre} : {npc[cle]}" for titre, cle in champs if str(npc.get(cle) or "").strip())
 
 
-def prompt_portrait(moteurs, npc, style=STYLE):
+def prompt_portrait(moteurs, npc, style=STYLE, avertir=None):
     """Style puis description anglaise du portrait (le générateur donne plus de poids au début : le style passe
-    devant). Repli sans modèle de langage : genre, métier, apparence."""
-    sujet = ""
+    devant). Repli sans modèle de langage : métier, apparence (en français, peu comprise du générateur), genre en
+    dernier (en tête, « man » l'emportait sur « squelette »). `avertir(message)` : appelé quand le repli sert."""
+    sujet, cause = "", "réponse vide"
     try:
         sujet = str(parse_json(moteurs.fiche(CONSIGNES, description(npc), SCHEMA)).get("prompt") or "")
     except (MoteurIndisponible, ValueError, AttributeError, TypeError) as e:
-        log.info("Description du portrait tirée directement de la fiche (%s)", e)
+        cause = str(e)
     if not sujet.strip():
-        parties = [GENRES.get(npc.get("genre"), "person"), npc.get("metier"), npc.get("apparence")]
+        log.warning("Description du portrait tirée directement de la fiche (%s)", cause)
+        if avertir:
+            avertir("Le modèle de langage n'a pas décrit ce portrait : il part de la fiche telle quelle, en français, "
+                    f"moins bien comprise du générateur ; refaites-le ({cause[:150]}).")
+        parties = [npc.get("metier"), npc.get("apparence"), GENRES.get(npc.get("genre"), "person")]
         sujet = ", ".join(str(p).strip() for p in parties if str(p or "").strip())
     sujet = " ".join(sujet.split())[:500]
     return f"{style}, {sujet}" if style else sujet
@@ -206,8 +211,9 @@ def attente_demandee(erreur):
 # 1 à 4 étapes sans guidance (le negative prompt n'a alors aucun effet). SDXL (base, Juggernaut XL, RealVisXL…) :
 # 25 à 30 étapes, guidance 5 à 7, 1024 px, avec negative prompt.
 MODELE = "stabilityai/sd-turbo"
-NEGATIF = ("blurry, lowres, deformed, disfigured, bad anatomy, extra fingers, mutated hands, watermark, signature, "
-           "text, logo, frame, cropped, out of frame, modern clothing")
+# Sans termes d'anatomie (« deformed, bad anatomy, mutated hands »…) : ils écartent tout ce qui n'est pas un humain
+# ordinaire. Avec eux, Juggernaut XL peignait Oscar (squelette de l'exemple Pré-Novice) en homme, sur chaque graine.
+NEGATIF = "blurry, lowres, watermark, signature, text, logo, frame, cropped, out of frame, modern clothing"
 FAMILLES = {
     "turbo": {"etapes": 2, "guidance": 0.0, "taille": 512, "negatif": ""},
     "sdxl": {"etapes": 28, "guidance": 6.0, "taille": 1024, "negatif": NEGATIF},
@@ -292,6 +298,7 @@ class Local:
         self._minuteur = None
         self._pipe = None
         self._appareil = None
+        self._sur_carte = False  # pipeline sur la carte graphique (sinon garé en mémoire vive, voir garer)
         self._verrou = threading.Lock()  # une génération à la fois
 
     def disponible(self):
@@ -338,6 +345,7 @@ class Local:
             pipe.enable_attention_slicing()  # tient dans 4 Go de mémoire vidéo
         pipe.set_progress_bar_config(disable=True)
         self._pipe, self._appareil = pipe, appareil
+        self._sur_carte = appareil == "cuda" and not self.delester
         return pipe
 
     def _hasard(self, graine):
@@ -384,6 +392,9 @@ class Local:
             try:
                 try:
                     pipe = self._pipe or self._charger()
+                    if self._appareil == "cuda" and not self.delester and not self._sur_carte:
+                        pipe.to("cuda")  # garé en mémoire vive pendant que le modèle de langage écrivait
+                        self._sur_carte = True
                 except OSError as e:
                     raise PortraitIndisponible(f"Modèle « {self.modele} » introuvable : la première génération le "
                                                "télécharge (réseau nécessaire, de 2,5 à 7 Go).") from e
@@ -407,6 +418,19 @@ class Local:
     def charge(self):
         return self._pipe is not None
 
+    def garer(self):
+        """Sort le pipeline de la carte graphique vers la mémoire vive, sans le décharger : le modèle de langage
+        retrouve la carte (description d'un portrait, réplique), et le prochain portrait le remet sur la carte en une
+        à deux secondes au lieu de le relire sur le disque. Vrai s'il a été déplacé. Attend une génération en cours."""
+        with self._verrou:
+            if self._pipe is None or not self._sur_carte:
+                return False
+            self._pipe.to("cpu")
+            self._sur_carte = False
+            log.info("Portraits : %s garé en mémoire vive", self.modele)
+            self._vider_cache()
+            return True
+
     def _armer_minuteur(self):
         if self._pipe is None or not self.liberer_apres:
             return
@@ -426,7 +450,7 @@ class Local:
             self._annuler_minuteur()
             if self._pipe is None:
                 return
-            self._pipe = None
+            self._pipe, self._sur_carte = None, False
             log.info("Portraits : %s déchargé", self.modele)
             self._vider_cache()
 

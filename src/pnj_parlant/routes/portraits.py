@@ -40,7 +40,9 @@ def portrait_generer(npc_id):
         return erreur("Portraits désactivés : choisissez un moteur dans la page Options.", 400)
     npc.update(corps())
     qualite = qualite_demandee(ctx)  # ?qualite=super : deux passes, plus long
-    prompt = prompt_portrait(ctx.moteurs, npc, ctx.style_portrait())
+    avertissements = []
+    ctx.liberer_pour_langage("creation")  # la carte au modèle de langage, le temps d'écrire la description
+    prompt = prompt_portrait(ctx.moteurs, npc, ctx.style_portrait(), avertissements.append)
     ctx.liberer_pour_portrait()
     try:
         octets, ext = ctx.portraits.generer(prompt, secrets.randbelow(2**31), qualite)
@@ -48,7 +50,8 @@ def portrait_generer(npc_id):
         return erreur(str(e), 503)
     if not ctx.banque.enregistrer_portrait(npc_id, octets, ext):  # supprimé pendant la génération
         return erreur("PNJ introuvable.", 404)
-    return jsonify({"portrait": ctx.banque.version_portrait(npc_id), "prompt": prompt})
+    return jsonify({"portrait": ctx.banque.version_portrait(npc_id), "prompt": prompt,
+                    "avertissement": " ".join(avertissements)})
 
 
 @bp.delete("/api/bank/<npc_id>/portrait")

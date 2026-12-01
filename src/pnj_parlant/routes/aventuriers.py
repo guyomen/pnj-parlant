@@ -104,7 +104,9 @@ def aventurier_portrait_generer(av_id):
     sujet = {"genre": av.get("genre"), "apparence": av["apparence"],
              "metier": av["classe"] or "aventurier"}  # le portrait d'un PNJ part de son métier
     qualite = qualite_demandee(ctx)  # ?qualite=super : deux passes, plus long
-    prompt = prompt_portrait(ctx.moteurs, sujet, ctx.style_portrait())
+    avertissements = []
+    ctx.liberer_pour_langage("creation")  # la carte au modèle de langage, le temps d'écrire la description
+    prompt = prompt_portrait(ctx.moteurs, sujet, ctx.style_portrait(), avertissements.append)
     ctx.liberer_pour_portrait()
     try:
         octets, ext = ctx.portraits.generer(prompt, secrets.randbelow(2**31), qualite)
@@ -112,7 +114,8 @@ def aventurier_portrait_generer(av_id):
         return erreur(str(e), 503)
     if not ctx.banque.enregistrer_portrait(av_id, octets, ext, AVENTURIER):
         return erreur("Aventurier introuvable.", 404)
-    return jsonify({"portrait": ctx.banque.version_portrait(av_id, AVENTURIER), "prompt": prompt})
+    return jsonify({"portrait": ctx.banque.version_portrait(av_id, AVENTURIER), "prompt": prompt,
+                    "avertissement": " ".join(avertissements)})
 
 
 @bp.delete("/api/aventuriers/<av_id>/portrait")

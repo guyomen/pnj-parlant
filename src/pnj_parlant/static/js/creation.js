@@ -146,7 +146,7 @@ async function peindrePortrait(qualite) {
   try {
     const r = await api(demande.adresse, readForm());
     if (current.id === id) { current.portrait = r.portrait; $("portraitImg").title = r.prompt; }
-    $("portraitStatus").textContent = "";
+    $("portraitStatus").textContent = r.avertissement || "";  // description tirée de la fiche brute
     await refreshBank();
   } catch (e) { $("portraitStatus").textContent = e.message; }
   peinture = false;
@@ -745,7 +745,7 @@ async function peindrePortraitAv(qualite) {
   try {
     const r = await api(demande.adresse, lireAv());
     if (avCourant.id === id) { avCourant.portrait = r.portrait; $("avPortraitImg").title = r.prompt; }
-    $("avPortraitStatus").textContent = "";
+    $("avPortraitStatus").textContent = r.avertissement || "";
     await chargerAventuriers();
   } catch (e) { $("avPortraitStatus").textContent = e.message; }
   avPeinture = false;
